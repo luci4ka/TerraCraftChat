@@ -3,11 +3,15 @@ package ru.terracraft.chat.config;
 import de.exlll.configlib.Comment;
 import de.exlll.configlib.Configuration;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 @Configuration
 public final class ChatConfig {
+
+    @Comment("Глобальные переключатели модулей (false — модуль полностью отключён)")
+    private ModulesSection modules = new ModulesSection();
 
     @Comment("Форматы сообщений")
     private FormatsSection formats = new FormatsSection();
@@ -61,6 +65,7 @@ public final class ChatConfig {
     //  ГЕТТЕРЫ
     // ============================================================
 
+    public ModulesSection modules() { return modules; }
     public FormatsSection formats() { return formats; }
     public ChannelsSection channels() { return channels; }
     public ThreadSection threads() { return threads; }
@@ -77,6 +82,91 @@ public final class ChatConfig {
     public LocalAnswersSection localAnswers() { return localAnswers; }
     public ChatGamesSection chatGames() { return chatGames; }
     public StorageSection storage() { return storage; }
+
+    // ============================================================
+    //  СЕКЦИЯ: МОДУЛИ
+    // ============================================================
+
+    /**
+     * Включает/выключает целые модули плагина.
+     *
+     * <p>{@code false} полностью отключает функциональность: команды модуля
+     * отвечают {@code chat.module-disabled}, а его обработчики/рассылки не
+     * выполняются. Настройки внутри секции модуля при этом сохраняются.
+     */
+    @Configuration
+    public static final class ModulesSection {
+        @Comment("Базовый чат (форматирование, рассылка, правила, игры в сообщениях)")
+        private boolean chat = true;
+        @Comment("Каналы чата (local/global/staff, префиксы, /channel)")
+        private boolean channels = true;
+        @Comment("Треды (ответы на сообщения)")
+        private boolean threads = true;
+        @Comment("@Упоминания")
+        private boolean mentions = true;
+        @Comment("Модерация (кулдаун, дубли, капс, маты, реклама, anti-crash)")
+        private boolean moderation = true;
+        @Comment("RP-команды (/me, /do, /try, /roll)")
+        private boolean rp = true;
+        @Comment("Соц-шпион")
+        private boolean socialSpy = true;
+        @Comment("Удаление сообщений модераторами")
+        private boolean delete = true;
+        @Comment("Логирование чата в файл")
+        private boolean logging = true;
+        @Comment("Discord webhook")
+        private boolean discord = true;
+        @Comment("Автообъявления")
+        private boolean autobroadcast = true;
+        @Comment("Эмодзи :код:")
+        private boolean emoji = true;
+        @Comment("Локальные ответы бота")
+        private boolean localAnswers = true;
+        @Comment("Chat Games (мини-игры)")
+        private boolean chatGames = true;
+        @Comment("Групповые чаты (/chat group)")
+        private boolean groups = true;
+        @Comment("Личные сообщения (/msg, /reply)")
+        private boolean privateMessages = true;
+        @Comment("Игнор-лист (/ignore)")
+        private boolean ignore = true;
+        @Comment("Ники (/nick, /nickreset)")
+        private boolean nicks = true;
+        @Comment("История/статистика/очистка (/chat history, stats, purge)")
+        private boolean history = true;
+        @Comment("Отображение: головы в чате/над головой, [item], [inv], /inv_show")
+        private boolean display = true;
+        @Comment("PAPI-расширение %terracraftchat_...%")
+        private boolean placeholders = true;
+        @Comment("Проверка обновлений при старте")
+        private boolean updateChecker = true;
+        @Comment("Хранилище (MineSQL): при false все БД-функции работают без сохранения")
+        private boolean storage = true;
+
+        public boolean chat() { return chat; }
+        public boolean channels() { return channels; }
+        public boolean threads() { return threads; }
+        public boolean mentions() { return mentions; }
+        public boolean moderation() { return moderation; }
+        public boolean rp() { return rp; }
+        public boolean socialSpy() { return socialSpy; }
+        public boolean delete() { return delete; }
+        public boolean logging() { return logging; }
+        public boolean discord() { return discord; }
+        public boolean autobroadcast() { return autobroadcast; }
+        public boolean emoji() { return emoji; }
+        public boolean localAnswers() { return localAnswers; }
+        public boolean chatGames() { return chatGames; }
+        public boolean groups() { return groups; }
+        public boolean privateMessages() { return privateMessages; }
+        public boolean ignore() { return ignore; }
+        public boolean nicks() { return nicks; }
+        public boolean history() { return history; }
+        public boolean display() { return display; }
+        public boolean placeholders() { return placeholders; }
+        public boolean updateChecker() { return updateChecker; }
+        public boolean storage() { return storage; }
+    }
 
     // ============================================================
     //  СЕКЦИЯ: ФОРМАТЫ
@@ -117,6 +207,9 @@ public final class ChatConfig {
         @Comment("Формат /broadcast")
         private String broadcast = "<dark_gray>[<red>Объявление<dark_gray>] <white><message>";
 
+        @Comment("Формат группового чата (/chat group)")
+        private String group = "<gray>[<gold>G:<white><group><gray>] <sender_head> %luckperms_prefix%<sender>%luckperms_suffix%<gray>: <reset><message>";
+
         @Comment("Сообщение, если рядом никого нет")
         private String noOneNearby = "<gray>[<yellow>Рядом никого не слышно<gray>]";
 
@@ -126,6 +219,7 @@ public final class ChatConfig {
         public String privateMsg() { return privateMsg; }
         public String reply() { return reply; }
         public String broadcast() { return broadcast; }
+        public String group() { return group; }
         public String noOneNearby() { return noOneNearby; }
 
         public String byKey(String key) {
@@ -134,6 +228,7 @@ public final class ChatConfig {
                 case "local"  -> local;
                 case "global" -> global;
                 case "staff"  -> staff;
+                case "group"  -> group;
                 default       -> local;
             };
         }
@@ -551,21 +646,78 @@ public final class ChatConfig {
         @Comment("Включить локальные ответы")
         private boolean enabled = true;
 
-        @Comment("Префикс ответа")
+        @Comment("Префикс ответа (MiniMessage)")
         private String prefix = "<gray>[<gold>Бот<gray>] <reset>";
 
-        @Comment("Кулдаун между ответами бота (сек)")
+        @Comment("Глобальный кулдаун между любыми ответами бота (сек, 0 — отключён)")
         private int cooldownSeconds = 10;
 
-        @Comment("Ключ — регулярка, значение — ответ")
-        private Map<String, String> answers = Map.of(
-                "как скрафтить наковальню", "3 блока железа + 4 слитка железа",
-                "где спавн", "Спавн в центре карты, координаты 0, 64, 0"
-        );
+        @Comment("Кулдаун на игрока (сек, 0 — отключён)")
+        private int playerCooldownSeconds = 15;
+
+        @Comment("Кулдаун на тему (один и тот же ответ) (сек, 0 — отключён)")
+        private int topicCooldownSeconds = 30;
+
+        @Comment("Задержка перед ответом в тиках (20 = 1 сек, 0 — сразу) — эффект «печатает»")
+        private int responseDelayTicks = 20;
+
+        @Comment("Отвечать только в радиусе локального канала (false — рассылка всем)")
+        private boolean radiusOnly = true;
+
+        @Comment({
+                "Ключ — регулярка (find по нижнему регистру сообщения), значение — ответ.",
+                "Альтернативы: \"(где|как).*(спавн|спавн-поинт|респавн)\".",
+                "В ответе доступны %player% и плейсхолдеры PlaceholderAPI, а также &-коды и MiniMessage.",
+                "Правила проверяются по порядку — первое подошедшее отвечает."
+        })
+        private Map<String, String> answers = defaultAnswers();
+
+        private static Map<String, String> defaultAnswers() {
+            Map<String, String> map = new LinkedHashMap<>();
+            map.put("(как|где).*(скрафтить|сделать).*наковальн",
+                    "3 блока железа + 4 слитка железа");
+            map.put("(где|как).*(спавн|спавн-поинт|респавн)",
+                    "Спавн в центре карты, координаты 0, 64, 0");
+            map.put("(где|как).*(правила|правило|/rules)",
+                    "Правила сервера: /rules");
+            map.put("(как|где).*(донат|донейт|привилег)",
+                    "Донат и привилегии: /donate");
+            map.put("(где|как).*(дискорд|discord|дс)",
+                    "Наш Discord: discord.gg/terracraft");
+            map.put("(где|какой).*(сайт|ip|адрес сервер)",
+                    "Сайт сервера: terracraft.net.ru");
+            map.put("(какие|список|где).*(команд)",
+                    "Список команд: /help");
+            map.put("(как|где).*(дом|варп|телепорт|тп|tpa)",
+                    "Телепорт к игроку: /tpa <ник>, точка дома: /home");
+            map.put("(как|где).*(кит|набор|стартов)",
+                    "Стартовый набор: /kit");
+            map.put("(как).*(зачар|энчант|чары)",
+                    "Зачаруй предмет на наковальне книгами или командой /enchant");
+            map.put("(как|где).*(портал|незер|нижний мир|ад(?!мин))",
+                    "Портал в Незер: рамка из обсидиана (минимум 4x5, 10 блоков) + огниво");
+            map.put("(как|где).*(край|энд|дракон)",
+                    "Портал в Край находится в крепости — ищи её Оком Эндера");
+            map.put("(как).*(игнор|скрыть игрока)",
+                    "Игнор игрока: /ignore <ник> (временно: /ignore <ник> 1h)");
+            map.put("(как).*(тред|ответить на сообщ)",
+                    "Ответить на сообщение в треде: нажми [↩] рядом с ним");
+            map.put("(что|как).*(поесть|еда|голод)",
+                    "Поесть можно мясом, хлебом или едой, приготовленной в печи/коптильне");
+            map.put("(как).*(канал|каналы|писать в чат)",
+                    "Каналы: /channel local|global|staff (префиксы ! и #)");
+            map.put("(как|почему).*(лаги|лагает|лагов|пинг|фриз)",
+                    "Если лагает — проверь пинг (F3) и сообщи администрации");
+            return map;
+        }
 
         public boolean enabled() { return enabled; }
         public String prefix() { return prefix; }
         public int cooldownSeconds() { return cooldownSeconds; }
+        public int playerCooldownSeconds() { return playerCooldownSeconds; }
+        public int topicCooldownSeconds() { return topicCooldownSeconds; }
+        public int responseDelayTicks() { return responseDelayTicks; }
+        public boolean radiusOnly() { return radiusOnly; }
         public Map<String, String> answers() { return answers; }
     }
 

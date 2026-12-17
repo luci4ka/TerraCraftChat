@@ -5,6 +5,7 @@ import org.bukkit.entity.Player;
 import ru.terracraft.chat.TerraCraftChatPlugin;
 
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,9 +24,10 @@ public class InvTokenManager {
     public InvTokenManager(TerraCraftChatPlugin plugin) {
         this.plugin = plugin;
 
-        // Чистим протухшие токены раз в 30 секунд
-        Bukkit.getScheduler().runTaskTimerAsynchronously(
-                plugin, this::cleanup, 600L, 600L
+        // Чистим протухшие токены раз в 30 секунд (AsyncScheduler сам
+        // отменяет задачу при выключении плагина)
+        plugin.getServer().getAsyncScheduler().runAtFixedRate(
+                plugin, task -> cleanup(), 30, 30, TimeUnit.SECONDS
         );
     }
 

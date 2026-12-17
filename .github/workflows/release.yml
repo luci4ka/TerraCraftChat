@@ -47,13 +47,13 @@ jobs:
 
             ### Установка
             1. Скачай `TerraCraftChat-${{ steps.version.outputs.VERSION }}.jar` ниже
-            2. Положи в `plugins/` (Paper 26.3+)
+            2. Положи в `plugins/` (Paper 26.2+)
             3. Установи [CommandAPI 12.1.0+](https://github.com/CommandAPI/CommandAPI/releases)
             4. Установи [MineSQL](https://github.com/CarmJos/MineSQL) и добавь источник `terracraft-chat` в его конфиг
             5. Перезапусти сервер
 
             ### Требования
-            - Paper 26.3+
+            - Paper 26.2+
             - Java 25+
             - CommandAPI 12.1.0+ (обязательно)
             - MineSQL (обязательно для истории/игноров/статистики)

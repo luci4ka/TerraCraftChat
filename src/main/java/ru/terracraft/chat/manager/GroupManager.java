@@ -8,7 +8,6 @@ import ru.terracraft.chat.util.Tasks;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -44,16 +43,16 @@ public class GroupManager {
     //  АКТИВНАЯ ГРУППА
     // ============================================================
 
-    public void setActive(Player player, UUID groupId) {
+    public void setActive(UUID playerId, UUID groupId) {
         if (groupId == null) {
-            activeGroupByPlayer.remove(player.getUniqueId());
+            activeGroupByPlayer.remove(playerId);
         } else {
-            activeGroupByPlayer.put(player.getUniqueId(), groupId);
+            activeGroupByPlayer.put(playerId, groupId);
         }
     }
 
-    public UUID getActive(Player player) {
-        return activeGroupByPlayer.get(player.getUniqueId());
+    public UUID getActive(UUID playerId) {
+        return activeGroupByPlayer.get(playerId);
     }
 
     public void clearActive(Player player) {
@@ -81,22 +80,22 @@ public class GroupManager {
         return storage.getGroupByName(name);
     }
 
-    public UUID create(String name, Player owner) {
-        UUID groupId = storage.createGroup(name, owner.getUniqueId());
+    public UUID create(String name, UUID ownerId) {
+        UUID groupId = storage.createGroup(name, ownerId).join();
         if (groupId == null) return null;
-        storage.addGroupMember(groupId, owner.getUniqueId());
+        storage.addGroupMember(groupId, ownerId).join();
         invalidateCache(groupId);
         return groupId;
     }
 
     public boolean addMember(UUID groupId, UUID memberId) {
-        boolean ok = storage.addGroupMember(groupId, memberId);
+        boolean ok = Boolean.TRUE.equals(storage.addGroupMember(groupId, memberId).join());
         invalidateCache(groupId);
         return ok;
     }
 
     public boolean removeMember(UUID groupId, UUID memberId) {
-        boolean ok = storage.removeGroupMember(groupId, memberId);
+        boolean ok = Boolean.TRUE.equals(storage.removeGroupMember(groupId, memberId).join());
         invalidateCache(groupId);
         return ok;
     }
@@ -121,6 +120,10 @@ public class GroupManager {
         return fresh;
     }
 
+    public boolean isMember(UUID groupId, UUID playerId) {
+        return members(groupId).contains(playerId);
+    }
+
     /**
      * Отправляет сообщение в группу. Вызывать из async-задачи;
      * рассылка сама вернётся в main-поток.
@@ -128,6 +131,7 @@ public class GroupManager {
      * @return {@code false}, если отправитель не участник группы
      */
     public boolean sendToGroup(Player sender, StorageManager.GroupRow group, String message) {
+        if (!plugin.getChatConfig().modules().groups()) return false;
         List<UUID> members = members(group.id());
 
         if (!members.contains(sender.getUniqueId())) {
@@ -137,6 +141,11 @@ public class GroupManager {
         UUID messageId = UUID.randomUUID();
         storage.saveGroupMessage(messageId, group.id(), sender.getUniqueId(),
                 sender.getName(), message, System.currentTimeMillis());
+
+        if (plugin.getChatLogger() != null) {
+            plugin.getChatLogger().log("GROUP", sender.getName(), null,
+                    "[" + group.name() + "] " + message);
+        }
 
         Tasks.sync(plugin, () -> {
             for (UUID memberId : members) {
@@ -150,10 +159,5 @@ public class GroupManager {
         });
 
         return true;
-    }
-
-    /** Возвращает набор всех онлайн-групп (для дебага/плацехолдеров). */
-    public Set<UUID> getActiveGroupsSnapshot() {
-        return Set.copyOf(activeGroupByPlayer.values());
     }
 }

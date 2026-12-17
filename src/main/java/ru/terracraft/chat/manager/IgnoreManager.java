@@ -40,9 +40,9 @@ public class IgnoreManager {
                     // Если игрок уже вышел — не кладём в кэш
                     if (!player.isOnline()) return;
 
-                    Set<UUID> set = ConcurrentHashMap.newKeySet();
-                    set.addAll(loaded);
-                    cache.put(uuid, set);
+                    // Слияние, а не замена: игноры, добавленные во время
+                    // загрузки из БД, не должны теряться.
+                    cache.computeIfAbsent(uuid, k -> ConcurrentHashMap.newKeySet()).addAll(loaded);
                 });
     }
 
@@ -51,6 +51,10 @@ public class IgnoreManager {
     }
 
     public boolean isIgnoring(UUID viewer, UUID source) {
+        if (plugin != null) {
+            var cfg = plugin.getChatConfig();
+            if (cfg != null && !cfg.modules().ignore()) return false;
+        }
         Set<UUID> ignored = cache.get(viewer);
         return ignored != null && ignored.contains(source);
     }

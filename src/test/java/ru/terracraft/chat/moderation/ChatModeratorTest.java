@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DisplayName("ChatModerator — модерация сообщений")
 class ChatModeratorTest {
@@ -274,6 +275,35 @@ class ChatModeratorTest {
             moderator.clear(player);
 
             assertEquals("второе", allowed(moderator.check(player, "второе", NO_BYPASS)));
+        }
+
+        @Test
+        @DisplayName("кулдаун канала важнее глобального")
+        void channelCooldownOverridesGlobal() {
+            ChatModerator moderator = new ChatModerator(config("""
+                    moderation:
+                      cooldown: 1
+                    """));
+            UUID player = UUID.randomUUID();
+
+            moderator.record(player, "первое");
+
+            var blocked = assertInstanceOf(ChatModerator.Outcome.Blocked.class,
+                    moderator.check(player, "второе", NO_BYPASS, 10));
+
+            assertEquals(ChatModerator.Result.COOLDOWN, blocked.reason());
+            assertTrue(blocked.cooldownRemaining() > 1 && blocked.cooldownRemaining() <= 10);
+        }
+
+        @Test
+        @DisplayName("checkAndRecord атомарно записывает сообщение")
+        void checkAndRecordStoresMessage() {
+            ChatModerator moderator = moderator();
+            UUID player = UUID.randomUUID();
+
+            assertEquals("привет", allowed(moderator.checkAndRecord(player, "привет", NO_BYPASS, 0)));
+            assertEquals(ChatModerator.Result.DUPLICATE,
+                    blocked(moderator.checkAndRecord(player, "привет", NO_BYPASS, 0)));
         }
 
         @Test

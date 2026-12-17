@@ -105,6 +105,12 @@ public class ChatFormatter {
      */
     public record Envelope(String format, Component head, String msgCommand) {}
 
+    /**
+     * Сообщение, разобранное один раз на отправителя (эмодзи, упоминания,
+     * [item], ссылки, &-коды). От зрителя зависит только [inv] и кнопки.
+     */
+    public record PreparedMessage(Component base, boolean hasInv) {}
+
     public Envelope envelope(Player sender, String formatKey) {
         String format = config.formats().byKey(formatKey);
         format = convertAmpToMiniMessage(applyPapi(sender, format));
@@ -121,6 +127,12 @@ public class ChatFormatter {
 
     public Component formatChannel(Player sender, String plainMessage, Player viewer,
                                    Envelope envelope, UUID messageId) {
+        return formatChannel(sender, prepareMessage(sender, plainMessage), viewer, envelope, messageId);
+    }
+
+    /** Вариант с заранее подготовленным сообщением: общая часть не пересчитывается на зрителя. */
+    public Component formatChannel(Player sender, PreparedMessage prepared, Player viewer,
+                                   Envelope envelope, UUID messageId) {
         // 1. Резолверы
         TagResolver.Builder resolver = TagResolver.builder();
         resolver.resolver(Placeholder.component("display_name", sender.displayName()));
@@ -128,20 +140,31 @@ public class ChatFormatter {
         resolver.resolver(Placeholder.unparsed("world", sender.getWorld().getName()));
         resolver.resolver(Placeholder.component("sender_head", envelope.head()));
 
-        // 2. Сообщение (единственная по-настоящему «персональная» часть)
-        resolver.resolver(Placeholder.component("message", parseMessage(sender, plainMessage, viewer)));
+        // 2. Сообщение: от зрителя зависит только [inv]
+        Component messageComponent = prepared.base();
+        if (prepared.hasInv()) {
+            if (sender.getUniqueId().equals(viewer.getUniqueId())) {
+                // Отправитель видит свой же текст — ссылка на свой инвентарь ему не нужна
+                messageComponent = messageComponent.replaceText(builder -> builder
+                        .matchLiteral(INV_MARKER)
+                        .replacement("[inv]"));
+            } else {
+                messageComponent = replaceInvMarker(sender, viewer, messageComponent);
+            }
+        }
+        resolver.resolver(Placeholder.component("message", messageComponent));
 
         Component result = miniMessage.deserialize(envelope.format(), resolver.build());
 
         // 3. Кнопка удаления
-        if (config.delete().enabled()
+        if (config.modules().delete() && config.delete().enabled()
                 && messageId != null
                 && viewer.hasPermission("terracraftchat.moderator")) {
             result = result.append(Component.space()).append(buildDeleteButton(messageId));
         }
 
         // 4. Панель треда
-        if (config.threads().enabled() && messageId != null) {
+        if (config.modules().threads() && config.threads().enabled() && messageId != null) {
             Optional<ChatMessage> msgOpt = plugin.getChatMessageRegistry().get(messageId);
             if (msgOpt.isPresent()) {
                 result = result.append(buildThreadPanel(msgOpt.get()));
@@ -155,14 +178,6 @@ public class ChatFormatter {
     public Component formatChannel(Player sender, String plainMessage, Player viewer,
                                    String formatKey, UUID messageId) {
         return formatChannel(sender, plainMessage, viewer, envelope(sender, formatKey), messageId);
-    }
-
-    public Component formatLocal(Player sender, String plainMessage, Player viewer, UUID messageId) {
-        return formatChannel(sender, plainMessage, viewer, envelope(sender, "local"), messageId);
-    }
-
-    public Component formatGlobal(Player sender, String plainMessage, Player viewer, UUID messageId) {
-        return formatChannel(sender, plainMessage, viewer, envelope(sender, "global"), messageId);
     }
 
     // ============================================================
@@ -247,7 +262,14 @@ public class ChatFormatter {
         String plain = PlainTextComponentSerializer.plainText().serialize(originalMessage);
 
         Player viewerForParse = isSenderCopy ? sender : receiver;
-        Component messageComponent = parseMessage(sender, plain, viewerForParse);
+        PreparedMessage prepared = prepareMessage(sender, plain);
+        Component messageComponent = prepared.base();
+        if (prepared.hasInv()) {
+            messageComponent = sender.getUniqueId().equals(viewerForParse.getUniqueId())
+                    ? messageComponent.replaceText(builder -> builder
+                            .matchLiteral(INV_MARKER).replacement("[inv]"))
+                    : replaceInvMarker(sender, viewerForParse, messageComponent);
+        }
 
         TagResolver resolver = TagResolver.builder()
                 .resolver(Placeholder.component("sender", sender.displayName()))
@@ -264,27 +286,35 @@ public class ChatFormatter {
     //  ПАРСИНГ СООБЩЕНИЯ
     // ============================================================
 
-    private Component parseMessage(Player sender, String plainMessage, Player viewer) {
+    /**
+     * Разбирает текст сообщения один раз на отправителя: эмодзи, упоминания,
+     * [item], [inv]-маркер, &-коды, кликабельные ссылки.
+     */
+    public PreparedMessage prepareMessage(Player sender, String plainMessage) {
         String working = plainMessage;
 
-        if (config.emoji().enabled() && sender.hasPermission("terracraftchat.emoji")) {
+        if (config.modules().emoji()
+                && config.emoji().enabled()
+                && sender.hasPermission("terracraftchat.emoji")) {
             working = plugin.getEmojiManager().replaceWithMarkers(working);
         }
 
-        String marked = MENTION_PATTERN.matcher(working)
-                .replaceAll(MENTION_START + "$1" + MENTION_END);
+        String marked = config.modules().mentions()
+                ? MENTION_PATTERN.matcher(working)
+                        .replaceAll(MENTION_START + "$1" + MENTION_END)
+                : working;
 
-        if (config.display().itemPlaceholderEnabled() && sender.hasPermission("terracraftchat.item")) {
-            marked = replaceWithLimit(marked, "[item]", ITEM_MARKER,
-                    config.display().maxItemPlaceholders());
-        }
+        if (config.modules().display()) {
+            if (config.display().itemPlaceholderEnabled() && sender.hasPermission("terracraftchat.item")) {
+                marked = replaceWithLimit(marked, "[item]", ITEM_MARKER,
+                        config.display().maxItemPlaceholders());
+            }
 
-        boolean canUseInv = config.display().invPlaceholderEnabled()
-                && sender.hasPermission("terracraftchat.inv")
-                && !sender.getUniqueId().equals(viewer.getUniqueId());
-        if (canUseInv) {
-            marked = replaceWithLimit(marked, "[inv]", INV_MARKER,
-                    config.display().maxInvPlaceholders());
+            if (config.display().invPlaceholderEnabled()
+                    && sender.hasPermission("terracraftchat.inv")) {
+                marked = replaceWithLimit(marked, "[inv]", INV_MARKER,
+                        config.display().maxInvPlaceholders());
+            }
         }
 
         // Для сообщения игрока используем legacySerializer (он понимает &)
@@ -300,16 +330,13 @@ public class ChatFormatter {
         if (marked.contains(ITEM_MARKER)) {
             result = replaceItemMarker(sender, result);
         }
-        if (marked.contains(INV_MARKER)) {
-            result = replaceInvMarker(sender, viewer, result);
-        }
         if (marked.contains(EMOJI_MARKER_START)) {
             result = replaceEmojiMarkers(result);
         }
 
         result = makeLinksClickable(result);
 
-        return result;
+        return new PreparedMessage(result, marked.contains(INV_MARKER));
     }
 
     // ============================================================
@@ -319,9 +346,7 @@ public class ChatFormatter {
     private Component replaceMentionMarkers(Component component) {
         Component step1 = component.replaceText(builder -> builder
                 .match(MENTION_MARKER_PATTERN)
-                .replacement((match, original) ->
-                        Component.text("@" + match.group(1)).color(NamedTextColor.YELLOW))
-        );
+                .replacement((match, original) -> buildMention(match.group(1))));
 
         Component step2 = step1.replaceText(builder -> builder
                 .matchLiteral(MENTION_START).replacement(Component.empty()));
@@ -329,17 +354,16 @@ public class ChatFormatter {
                 .matchLiteral(MENTION_END).replacement(Component.empty()));
     }
 
-    private Component replaceItemMarker(Player sender, Component component) {
-        ItemStack item = sender.getInventory().getItemInMainHand();
-
-        Component replacement = item.isEmpty()
-                ? Component.translatable("chat.item-hand-empty")
-                : Component.translatable(item).hoverEvent(item);
-
-        return component.replaceText(builder -> builder
-                .matchLiteral(ITEM_MARKER)
-                .replacement(replacement)
-        );
+    private Component buildMention(String name) {
+        String highlight = config.mentions().highlight();
+        if (highlight == null || highlight.isBlank()) {
+            return Component.text("@" + name).color(NamedTextColor.YELLOW);
+        }
+        try {
+            return miniMessage.deserialize(highlight, Placeholder.unparsed("player", name));
+        } catch (Exception ex) {
+            return Component.text("@" + name).color(NamedTextColor.YELLOW);
+        }
     }
 
     private Component replaceInvMarker(Player sender, Player viewer, Component component) {
@@ -361,6 +385,19 @@ public class ChatFormatter {
         return component.replaceText(builder -> builder
                 .matchLiteral(INV_MARKER)
                 .replacement(invComponent)
+        );
+    }
+
+    private Component replaceItemMarker(Player sender, Component component) {
+        ItemStack item = sender.getInventory().getItemInMainHand();
+
+        Component replacement = item.isEmpty()
+                ? Component.translatable("chat.item-hand-empty")
+                : Component.translatable(item).hoverEvent(item);
+
+        return component.replaceText(builder -> builder
+                .matchLiteral(ITEM_MARKER)
+                .replacement(replacement)
         );
     }
 
@@ -418,6 +455,7 @@ public class ChatFormatter {
     // ============================================================
 
     public void notifyMentions(Player sender, String plainMessage, Collection<Player> viewers) {
+        if (!config.modules().mentions()) return;
         Sound sound = mentionSound;
         if (sound == null) return;
 
@@ -486,16 +524,14 @@ public class ChatFormatter {
 
     public Component formatGroupMessage(Player sender, String groupName,
                                         String message, Player viewer) {
-        String format = "<gray>[<gold>G:<white><group><gray>] "
-                + "<sender_head> %luckperms_prefix%<sender>%luckperms_suffix%<gray>: <reset><message>";
-
-        format = convertAmpToMiniMessage(applyPapi(sender, format));
+        String format = convertAmpToMiniMessage(
+                applyPapi(sender, config.formats().byKey("group")));
 
         TagResolver resolver = TagResolver.builder()
                 .resolver(Placeholder.unparsed("group", groupName))
                 .resolver(Placeholder.component("sender", sender.displayName()))
                 .resolver(Placeholder.component("sender_head", plugin.getSkinHeadCache().head(sender)))
-                .resolver(Placeholder.component("message", Component.text(message)))
+                .resolver(Placeholder.component("message", prepareMessage(sender, message).base()))
                 .build();
 
         return miniMessage.deserialize(format, resolver);
@@ -556,6 +592,17 @@ public class ChatFormatter {
     // ============================================================
     //  ХЕЛПЕРЫ
     // ============================================================
+
+    /** Уведомление о том, что в локальном радиусе больше никого нет. */
+    public Component formatNoOneNearby() {
+        String raw = config.formats().noOneNearby();
+        if (raw == null || raw.isBlank()) return Component.empty();
+        try {
+            return miniMessage.deserialize(raw);
+        } catch (Exception ex) {
+            return Component.text(raw);
+        }
+    }
 
     private boolean isPapiEnabled() {
         return Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null;

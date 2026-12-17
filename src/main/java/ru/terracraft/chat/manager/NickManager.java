@@ -31,6 +31,7 @@ public class NickManager {
 
     /** Асинхронно подгружает ник и обновляет displayName в main-потоке. */
     public void load(Player player) {
+        if (!plugin.getChatConfig().modules().nicks()) return;
         UUID uuid = player.getUniqueId();
 
         String cached = cache.get(uuid);
@@ -71,6 +72,14 @@ public class NickManager {
         String raw = cache.get(player.getUniqueId());
         if (raw == null || raw.isEmpty()) return null;
         return NickFormat.SAFE.deserialize(raw);
+    }
+
+    /** Сбрасывает ники у всех онлайн-игроков (например, при отключении модуля). */
+    public void resetAllOnline() {
+        cache.clear();
+        for (Player online : org.bukkit.Bukkit.getOnlinePlayers()) {
+            online.displayName(Component.text(online.getName()));
+        }
     }
 
     private void updateDisplayName(Player player) {

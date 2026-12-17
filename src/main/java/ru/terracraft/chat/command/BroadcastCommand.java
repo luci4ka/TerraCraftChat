@@ -6,6 +6,7 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import ru.terracraft.chat.TerraCraftChatPlugin;
+import ru.terracraft.chat.util.MessageUtil;
 
 public class BroadcastCommand {
 
@@ -21,6 +22,8 @@ public class BroadcastCommand {
                 .withPermission("terracraftchat.broadcast")
                 .withArguments(new GreedyStringArgument("message"))
                 .executes((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().chat())) return;
                     String message = (String) args.get("message");
 
                     Component formatted = plugin.getChatFormatter()

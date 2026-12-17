@@ -6,6 +6,7 @@ chat:
   # ===== Common =====
   prefix: "<gray>[<gold>TerraCraftChat<gray>] <reset>"
   no-permission: "<red>You don't have permission to do this."
+  module-disabled: "<red>This module is disabled."
   config-reloaded: "<green>Configuration reloaded."
   config-reload-failed: "<red>Failed to reload config. Check console."
 
@@ -89,6 +90,7 @@ chat:
   stats-blocked: "<gray>Blocked: <red><count>"
   stats-swear: "<gray>Swear caught: <yellow><count>"
   stats-ads: "<gray>Ads caught: <gold><count>"
+  stats-failed: "<red>Failed to load stats. Try again later."
 
   purge-started: "<gray>Purge of messages older than <yellow><days></yellow> days started (async)."
 

@@ -21,6 +21,8 @@ public class ChannelCommand {
                 // /channel reset
                 .withSubcommand(new CommandAPICommand("reset")
                         .executesPlayer((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().channels())) return;
                             plugin.getChannelManager().clearActive(sender);
                             MessageUtil.sendPrefixed(sender, "chat.channel-reset");
                         })
@@ -37,6 +39,8 @@ public class ChannelCommand {
                         })
                 )
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().channels())) return;
                     String id = (String) args.get("id");
                     Channel ch = plugin.getChannelManager().get(id);
 

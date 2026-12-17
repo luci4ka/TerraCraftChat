@@ -18,10 +18,18 @@ public class ChatModerator {
     /** Максимальная длина строки, для которой считаем схожесть (защита от O(n²) на «простынях»). */
     private static final int SIMILARITY_MAX_LENGTH = 256;
 
+    /** Максимальная длина текста, прогоняемого через regex-фильтры мата. */
+    private static final int FILTER_MAX_LENGTH = 1024;
+
+    /** Количество страйпов для сериализации check/record одного игрока. */
+    private static final int LOCK_STRIPES = 64;
+
     private volatile ChatConfig config;
     private volatile String swearReplacement;
 
-    // Потокобезопасные кэши
+    private final Object[] locks = new Object[LOCK_STRIPES];
+
+    /** Потокобезопасные кэши */
     private final Map<UUID, Long> lastMessageTime = new ConcurrentHashMap<>();
     private final Map<UUID, String> lastMessage = new ConcurrentHashMap<>();
 
@@ -47,7 +55,14 @@ public class ChatModerator {
 
     public ChatModerator(ChatConfig config) {
         this.config = config;
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            locks[i] = new Object();
+        }
         compilePatterns(config);
+    }
+
+    private Object lockFor(UUID senderId) {
+        return locks[Math.floorMod(senderId.hashCode(), LOCK_STRIPES)];
     }
 
     /**
@@ -146,6 +161,39 @@ public class ChatModerator {
     // ============================================================
 
     public Outcome check(UUID senderId, String message, Bypass bypass) {
+        return check(senderId, message, bypass, 0);
+    }
+
+    /**
+     * Проверка с учётом кулдауна канала ({@code channelCooldown > 0} важнее
+     * глобального). Выполняется под per-player локом, чтобы два async-события
+     * чата одного игрока не проскочили проверку cooldown/duplicate одновременнно.
+     */
+    public Outcome check(UUID senderId, String message, Bypass bypass, int channelCooldown) {
+        synchronized (lockFor(senderId)) {
+            return checkInternal(senderId, message, bypass, channelCooldown);
+        }
+    }
+
+    /**
+     * Атомарно проверяет сообщение и записывает его состояние (cooldown/duplicate)
+     * для последующих сообщений. Основной путь для {@code ChatListener}.
+     * Записывается ИСХОДНОЕ (до цензуры) сообщение.
+     */
+    public Outcome checkAndRecord(UUID senderId, String rawMessage, Bypass bypass, int channelCooldown) {
+        synchronized (lockFor(senderId)) {
+            Outcome outcome = checkInternal(senderId, rawMessage, bypass, channelCooldown);
+            if (!(outcome instanceof Outcome.Blocked)) {
+                record(senderId, rawMessage);
+            }
+            return outcome;
+        }
+    }
+
+    private Outcome checkInternal(UUID senderId, String message, Bypass bypass, int channelCooldown) {
+        if (!config.modules().moderation()) {
+            return new Outcome.Allowed(message);
+        }
         ChatConfig.ModerationSection mod = config.moderation();
 
         if (!bypass.crash() && mod.antiCrashEnabled() && containsCrashChars(message)) {
@@ -156,13 +204,14 @@ public class ChatModerator {
             return new Outcome.Blocked(Result.ADVERTISEMENT, 0);
         }
 
-        int cooldown = mod.cooldown();
+        int cooldown = channelCooldown > 0 ? channelCooldown : mod.cooldown();
         if (cooldown > 0 && !bypass.cooldown()) {
             long now = System.currentTimeMillis();
             long last = lastMessageTime.getOrDefault(senderId, 0L);
-            long elapsed = (now - last) / 1000;
-            if (elapsed < cooldown) {
-                return new Outcome.Blocked(Result.COOLDOWN, cooldown - elapsed);
+            long remainingMs = cooldown * 1000L - (now - last);
+            if (remainingMs > 0) {
+                long remainingSec = (remainingMs + 999L) / 1000L;
+                return new Outcome.Blocked(Result.COOLDOWN, remainingSec);
             }
         }
 
@@ -265,6 +314,9 @@ public class ChatModerator {
     // ============================================================
 
     private int countSwear(String normalized) {
+        if (normalized.length() > FILTER_MAX_LENGTH) {
+            normalized = normalized.substring(0, FILTER_MAX_LENGTH);
+        }
         int count = 0;
         for (Pattern p : swearPatterns) {
             Matcher m = p.matcher(normalized);
@@ -279,13 +331,18 @@ public class ChatModerator {
     }
 
     public String censorSwear(String message) {
+        String tail = "";
         String result = message;
+        if (result.length() > FILTER_MAX_LENGTH) {
+            tail = result.substring(FILTER_MAX_LENGTH);
+            result = result.substring(0, FILTER_MAX_LENGTH);
+        }
         for (Pattern p : swearPatterns) {
             result = p.matcher(result).replaceAll(
                     Matcher.quoteReplacement(swearReplacement)
             );
         }
-        return result;
+        return result + tail;
     }
 
     // ============================================================

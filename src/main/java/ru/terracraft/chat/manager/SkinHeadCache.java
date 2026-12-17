@@ -66,7 +66,9 @@ public class SkinHeadCache {
     public Component head(Player player) {
         if (player == null) return Component.empty();
 
-        var display = plugin.getChatConfig().display();
+        var cfg = plugin.getChatConfig();
+        if (!cfg.modules().display()) return Component.empty();
+        var display = cfg.display();
         if (!display.showPlayerHeads()) return Component.empty();
 
         boolean asHat = display.headAsHat();

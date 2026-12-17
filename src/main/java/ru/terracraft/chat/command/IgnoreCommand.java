@@ -30,6 +30,8 @@ public class IgnoreCommand {
                 .withPermission("terracraftchat.ignore")
                 .withSubcommand(new CommandAPICommand("list")
                         .executesPlayer((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().ignore())) return;
                             IgnoreManager im = plugin.getIgnoreManager();
                             Set<UUID> ignored = im.getIgnoredByUuid(sender.getUniqueId());
 
@@ -55,6 +57,8 @@ public class IgnoreCommand {
                         new StringArgument("time").setOptional(true)
                 )
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().ignore())) return;
                     List<PlayerProfile> profiles =
                             (List<PlayerProfile>) args.get("target");
                     if (profiles == null || profiles.isEmpty()) return;
@@ -107,14 +111,20 @@ public class IgnoreCommand {
             char unit = str.charAt(str.length() - 1);
             long value = Long.parseLong(str.substring(0, str.length() - 1));
             if (value <= 0) return -1L;
-            return switch (unit) {
-                case 's' -> value * 1000L;
-                case 'm' -> value * 60_000L;
-                case 'h' -> value * 3_600_000L;
-                case 'd' -> value * 86_400_000L;
-                case 'w' -> value * 604_800_000L;   // ← добавлено: недели
+            long multiplier = switch (unit) {
+                case 's' -> 1000L;
+                case 'm' -> 60_000L;
+                case 'h' -> 3_600_000L;
+                case 'd' -> 86_400_000L;
+                case 'w' -> 604_800_000L;   // недели
                 default -> -1L;
             };
+            if (multiplier < 0) return -1L;
+            try {
+                return Math.multiplyExact(value, multiplier);
+            } catch (ArithmeticException ex) {
+                return -1L;
+            }
         } catch (Exception e) {
             return -1L;
         }

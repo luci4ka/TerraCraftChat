@@ -6,6 +6,7 @@ chat:
   # ===== Общее =====
   prefix: "<gray>[<gold>TerraCraftChat<gray>] <reset>"
   no-permission: "<red>У вас нет прав на это действие."
+  module-disabled: "<red>Этот модуль отключён."
   config-reloaded: "<green>Конфигурация перезагружена."
   config-reload-failed: "<red>Не удалось перезагрузить конфиг. Проверьте консоль."
 
@@ -90,6 +91,7 @@ chat:
   stats-blocked: "<gray>Заблокировано: <red><count>"
   stats-swear: "<gray>Мат поймано: <yellow><count>"
   stats-ads: "<gray>Реклама поймана: <gold><count>"
+  stats-failed: "<red>Не удалось загрузить статистику. Попробуйте позже."
 
   # ===== Purge =====
   purge-started: "<gray>Запущена очистка сообщений старше <yellow><days></yellow> дней (async)."

@@ -26,6 +26,8 @@ public class DeleteCommand {
                 .withPermission("terracraftchat.moderator")
                 .withArguments(new UUIDArgument("id"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().delete())) return;
                     if (!plugin.getChatConfig().delete().enabled()) {
                         MessageUtil.sendPrefixed(sender, "chat.delete-disabled");
                         return;
@@ -52,7 +54,7 @@ public class DeleteCommand {
                         if (!msg.wasSeenBy(viewer.getUniqueId())) continue;
 
                         final Player v = viewer;
-                        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+                        plugin.getServer().getGlobalRegionScheduler().runDelayed(plugin, task -> {
                             if (!v.isOnline()) return;
                             v.sendMessage(notice);
                             plugin.getChatRedrawManager().redrawFor(v, id);

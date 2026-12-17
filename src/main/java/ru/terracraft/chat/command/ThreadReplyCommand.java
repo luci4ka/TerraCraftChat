@@ -23,6 +23,8 @@ public class ThreadReplyCommand {
                 .withPermission("terracraftchat.thread")
                 .withArguments(new UUIDArgument("id"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().threads())) return;
                     UUID id = (UUID) args.get("id");
 
                     Optional<ChatMessage> opt = plugin.getChatMessageRegistry().get(id);

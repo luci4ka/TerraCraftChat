@@ -32,6 +32,8 @@ public class InvCommand {
                         .withPermission("terracraftchat.inv.admin")
                         .withArguments(new PlayerProfileArgument("target"))
                         .executesPlayer((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().display())) return;
                             List<PlayerProfile> profiles = (List<PlayerProfile>) args.get("target");
                             if (profiles == null || profiles.isEmpty()) return;
 
@@ -55,10 +57,17 @@ public class InvCommand {
                             openInventory(sender, target);
                         })
                 )
-                // /inv_show <token> — обычный игрок
-                .withPermission("terracraftchat.inv")
+                // /inv_show <token> — обычный игрок (право проверяется явно,
+                // чтобы не зависеть от наследования permission у подкоманд)
                 .withArguments(new StringArgument("token"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().display())) return;
+                    if (!sender.hasPermission("terracraftchat.inv")) {
+                        MessageUtil.sendPrefixed(sender, "chat.no-permission");
+                        return;
+                    }
+
                     String token = (String) args.get("token");
 
                     Player target = plugin.getInvTokenManager().resolve(token, sender);
@@ -90,15 +99,19 @@ public class InvCommand {
 
         ItemStack[] contents = target.getInventory().getContents();
         for (int i = 0; i < Math.min(contents.length, 36); i++) {
-            view.setItem(i, contents[i]);
+            view.setItem(i, copy(contents[i]));
         }
 
-        view.setItem(36, target.getInventory().getHelmet());
-        view.setItem(37, target.getInventory().getChestplate());
-        view.setItem(38, target.getInventory().getLeggings());
-        view.setItem(39, target.getInventory().getBoots());
-        view.setItem(40, target.getInventory().getItemInOffHand());
+        view.setItem(36, copy(target.getInventory().getHelmet()));
+        view.setItem(37, copy(target.getInventory().getChestplate()));
+        view.setItem(38, copy(target.getInventory().getLeggings()));
+        view.setItem(39, copy(target.getInventory().getBoots()));
+        view.setItem(40, copy(target.getInventory().getItemInOffHand()));
 
         viewer.openInventory(view);
+    }
+
+    private static ItemStack copy(ItemStack item) {
+        return item == null ? null : item.clone();
     }
 }

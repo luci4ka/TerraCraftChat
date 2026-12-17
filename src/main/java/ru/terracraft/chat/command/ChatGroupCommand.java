@@ -8,6 +8,7 @@ import dev.jorel.commandapi.arguments.StringArgument;
 import net.kyori.adventure.text.minimessage.translation.Argument;
 import org.bukkit.entity.Player;
 import ru.terracraft.chat.TerraCraftChatPlugin;
+import ru.terracraft.chat.moderation.ChatModerator;
 import ru.terracraft.chat.storage.StorageManager;
 import ru.terracraft.chat.util.MessageUtil;
 import ru.terracraft.chat.util.Tasks;
@@ -55,18 +56,21 @@ public class ChatGroupCommand {
                 .withPermission("terracraftchat.group.create")
                 .withArguments(new StringArgument("name"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().groups())) return;
                     String name = ((String) args.get("name")).toLowerCase(Locale.ROOT).trim();
                     if (!NAME_PATTERN.matcher(name).matches()) {
                         MessageUtil.sendPrefixed(sender, "chat.group-invalid-name");
                         return;
                     }
 
+                    final UUID senderId = sender.getUniqueId();
                     Supplier<CreateResult> work = () -> {
                         var groups = plugin.getGroupManager();
                         if (groups.findByName(name) != null) {
                             return new CreateResult.Taken();
                         }
-                        UUID id = groups.create(name, sender);
+                        UUID id = groups.create(name, senderId);
                         return id == null ? new CreateResult.Failed() : new CreateResult.Created(id);
                     };
 
@@ -77,7 +81,7 @@ public class ChatGroupCommand {
                             case CreateResult.Failed ignored -> MessageUtil.sendPrefixed(sender,
                                     "chat.group-create-failed");
                             case CreateResult.Created created -> {
-                                plugin.getGroupManager().setActive(sender, created.id());
+                                plugin.getGroupManager().setActive(senderId, created.id());
                                 MessageUtil.sendPrefixed(sender, "chat.group-created",
                                         Argument.string("name", name));
                             }
@@ -92,15 +96,18 @@ public class ChatGroupCommand {
                 .withArguments(new StringArgument("group"))
                 .withArguments(new PlayerProfileArgument("target"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().groups())) return;
                     String groupName = ((String) args.get("group")).toLowerCase(Locale.ROOT);
                     List<PlayerProfile> profiles = asProfiles(args.get("target"));
                     if (profiles.isEmpty()) return;
                     UUID targetId = profiles.get(0).getId();
+                    final UUID senderId = sender.getUniqueId();
 
                     runAsync(sender, "group/invite", () -> {
                         StorageManager.GroupRow group = plugin.getGroupManager().findByName(groupName);
                         if (group == null) return GroupResult.notFound();
-                        if (!group.ownerUuid().equals(sender.getUniqueId())) return GroupResult.notOwner();
+                        if (!group.ownerUuid().equals(senderId)) return GroupResult.notOwner();
 
                         plugin.getGroupManager().addMember(group.id(), targetId);
                         return GroupResult.ok(group);
@@ -122,13 +129,16 @@ public class ChatGroupCommand {
                 .withPermission("terracraftchat.group.leave")
                 .withArguments(new StringArgument("group"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().groups())) return;
                     String groupName = ((String) args.get("group")).toLowerCase(Locale.ROOT);
+                    final UUID senderId = sender.getUniqueId();
 
                     runAsync(sender, "group/leave", () -> {
                         StorageManager.GroupRow group = plugin.getGroupManager().findByName(groupName);
                         if (group == null) return GroupResult.notFound();
 
-                        plugin.getGroupManager().removeMember(group.id(), sender.getUniqueId());
+                        plugin.getGroupManager().removeMember(group.id(), senderId);
                         return GroupResult.ok(group);
                     }, result -> {
                         switch (result.status()) {
@@ -145,13 +155,16 @@ public class ChatGroupCommand {
                 .withPermission("terracraftchat.group.delete")
                 .withArguments(new StringArgument("group"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().groups())) return;
                     String groupName = ((String) args.get("group")).toLowerCase(Locale.ROOT);
+                    final UUID senderId = sender.getUniqueId();
                     boolean admin = sender.hasPermission("terracraftchat.admin");
 
                     runAsync(sender, "group/delete", () -> {
                         StorageManager.GroupRow group = plugin.getGroupManager().findByName(groupName);
                         if (group == null) return GroupResult.notFound();
-                        if (!group.ownerUuid().equals(sender.getUniqueId()) && !admin) {
+                        if (!group.ownerUuid().equals(senderId) && !admin) {
                             return GroupResult.notOwner();
                         }
 
@@ -174,19 +187,43 @@ public class ChatGroupCommand {
                 .withArguments(new StringArgument("group"))
                 .withOptionalArguments(new GreedyStringArgument("message"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().groups())) return;
                     String groupName = ((String) args.get("group")).toLowerCase(Locale.ROOT);
-                    String message = (String) args.get("message");
+                    String rawMessage = (String) args.get("message");
+                    final UUID senderId = sender.getUniqueId();
+
+                    // Групповой чат проходит ту же модерацию, что и обычный
+                    String message = null;
+                    if (rawMessage != null && !rawMessage.isEmpty()) {
+                        ChatModerator moderator = plugin.getChatModerator();
+                        ChatModerator.Outcome outcome = moderator.checkAndRecord(
+                                senderId, rawMessage, bypass(sender), 0);
+                        switch (outcome) {
+                            case ChatModerator.Outcome.Blocked blocked -> {
+                                MessageUtil.notifyBlocked(plugin, sender, blocked);
+                                return;
+                            }
+                            case ChatModerator.Outcome.Allowed allowed -> message = allowed.message();
+                            case ChatModerator.Outcome.Censored censored -> message = censored.message();
+                        }
+                    }
+                    if (message != null && message.isEmpty()) return;
+                    final String finalMessage = message;
 
                     runAsync(sender, "group/send", () -> {
                         StorageManager.GroupRow group = plugin.getGroupManager().findByName(groupName);
                         if (group == null) return GroupResult.notFound();
 
-                        if (message == null || message.isEmpty()) {
-                            plugin.getGroupManager().setActive(sender, group.id());
+                        if (finalMessage == null) {
+                            if (!plugin.getGroupManager().isMember(group.id(), senderId)) {
+                                return GroupResult.notMember();
+                            }
+                            plugin.getGroupManager().setActive(senderId, group.id());
                             return GroupResult.active(group);
                         }
 
-                        boolean delivered = plugin.getGroupManager().sendToGroup(sender, group, message);
+                        boolean delivered = plugin.getGroupManager().sendToGroup(sender, group, finalMessage);
                         return delivered ? GroupResult.ok(group) : GroupResult.notMember();
                     }, result -> {
                         switch (result.status()) {
@@ -198,6 +235,18 @@ public class ChatGroupCommand {
                         }
                     });
                 });
+    }
+
+    private static ChatModerator.Bypass bypass(Player sender) {
+        return new ChatModerator.Bypass(
+                sender.hasPermission("terracraftchat.bypass.ads"),
+                sender.hasPermission("terracraftchat.bypass.swear"),
+                sender.hasPermission("terracraftchat.bypass.levenshtein"),
+                sender.hasPermission("terracraftchat.bypass.flood"),
+                sender.hasPermission("terracraftchat.bypass.crash"),
+                sender.hasPermission("terracraftchat.bypass.cooldown"),
+                sender.hasPermission("terracraftchat.bypass.duplicate")
+        );
     }
 
     // ============================================================

@@ -18,6 +18,8 @@ public class SocialSpyCommand {
                 .withAliases("spy")
                 .withPermission("terracraftchat.socialspy")
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().socialSpy())) return;
                     SocialSpyManager spy = plugin.getSocialSpyManager();
                     boolean nowEnabled = spy.toggle(sender);
 

@@ -1,11 +1,11 @@
 package ru.terracraft.chat.game;
 
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.translation.Argument;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import ru.terracraft.chat.TerraCraftChatPlugin;
-import org.bukkit.scheduler.BukkitTask;
 import ru.terracraft.chat.config.ChatConfig;
 
 import java.util.ArrayList;
@@ -13,7 +13,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -24,14 +24,13 @@ public class ChatGameManager {
     private final TerraCraftChatPlugin plugin;
     private ChatConfig config;          // ← не final
     private final GamesConfig gamesConfig;
-    private final Random random = new Random();
 
     private final Map<String, ShuffleBag<String>> wordBags = new ConcurrentHashMap<>();
     private final Map<String, ShuffleBag<GameDefinition.Question>> questionBags = new ConcurrentHashMap<>();
     private final Map<UUID, Long> wrongAnswerCooldowns = new ConcurrentHashMap<>();
 
-    private BukkitTask gameTask;
-    private BukkitTask timeoutTask;
+    private ScheduledTask gameTask;
+    private ScheduledTask timeoutTask;
 
     private GameDefinition currentGame;
     private GameDefinition.Question currentQuestion;
@@ -51,6 +50,7 @@ public class ChatGameManager {
 
     /** Возвращает true, если игры теперь включены. */
     public boolean toggle() {
+        if (!config.modules().chatGames()) return false;
         manuallyDisabled = !manuallyDisabled;
         if (manuallyDisabled) {
             stop();
@@ -74,19 +74,19 @@ public class ChatGameManager {
     // ===== Управление =====
 
     public void start() {
+        if (!config.modules().chatGames()) return;
         if (!config.chatGames().enabled()) return;
         if (manuallyDisabled) return;
         if (gameTask != null && !gameTask.isCancelled()) return;
 
         int interval = Math.max(30, config.chatGames().interval()) * 20;
-        gameTask = Bukkit.getScheduler().runTaskTimer(
-                plugin, this::startGame, interval, interval
-        );
+        gameTask = plugin.getServer().getGlobalRegionScheduler()
+                .runAtFixedRate(plugin, task -> startGame(), interval, interval);
     }
 
     public void stop() {
-        if (gameTask != null) gameTask.cancel();
-        if (timeoutTask != null) timeoutTask.cancel();
+        if (gameTask != null && !gameTask.isCancelled()) gameTask.cancel();
+        if (timeoutTask != null && !timeoutTask.isCancelled()) timeoutTask.cancel();
         gameTask = null;
         timeoutTask = null;
         gameActive = false;
@@ -96,6 +96,7 @@ public class ChatGameManager {
     // ===== Игра =====
 
     private void startGame() {
+        if (!config.modules().chatGames()) return;
         if (gameActive) return;
         if (manuallyDisabled) return;
         if (Bukkit.getOnlinePlayers().size() < config.chatGames().minPlayers()) return;
@@ -124,16 +125,16 @@ public class ChatGameManager {
                 ? game.timeoutSeconds()
                 : config.chatGames().duration();
 
-        timeoutTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+        timeoutTask = plugin.getServer().getGlobalRegionScheduler().runDelayed(plugin, task -> {
             if (!gameActive) return;
             gameActive = false;
+            timeoutTask = null;
 
             Bukkit.broadcast(Component.translatable(
                     "chatgames." + type + ".timeout",
                     Argument.string("answer", currentAnswer)
             ));
-            timeoutTask = null;
-        }, durationSec * 20L);
+        }, Math.max(1, durationSec) * 20L);
     }
 
     private boolean preparePrompt(GameDefinition game) {
@@ -171,13 +172,14 @@ public class ChatGameManager {
         List<String> ops = game.operations().isEmpty()
                 ? List.of("add")
                 : game.operations();
-        String op = ops.get(random.nextInt(ops.size()));
+        ThreadLocalRandom rnd = ThreadLocalRandom.current();
+        String op = ops.get(rnd.nextInt(ops.size()));
 
         int min = Math.min(game.minNumber(), game.maxNumber());
         int max = Math.max(game.minNumber(), game.maxNumber());
 
-        int a = random.nextInt(max - min + 1) + min;
-        int b = random.nextInt(max - min + 1) + min;
+        int a = rnd.nextInt(min, max + 1);
+        int b = rnd.nextInt(min, max + 1);
 
         int answer;
         String symbol;
@@ -200,7 +202,7 @@ public class ChatGameManager {
     }
 
     public boolean checkAnswer(Player player, String message) {
-        if (!gameActive || manuallyDisabled) return false;
+        if (!config.modules().chatGames() || !gameActive || manuallyDisabled) return false;
 
         UUID uuid = player.getUniqueId();
         Long lastWrong = wrongAnswerCooldowns.get(uuid);
@@ -230,14 +232,12 @@ public class ChatGameManager {
                 Argument.string("time", String.valueOf(time))
         ));
 
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
-            for (String reward : currentGame.rewards()) {
-                Bukkit.dispatchCommand(
-                        Bukkit.getConsoleSender(),
-                        reward.replace("{player}", player.getName())
-                );
-            }
-        });
+        for (String reward : currentGame.rewards()) {
+            Bukkit.dispatchCommand(
+                    Bukkit.getConsoleSender(),
+                    reward.replace("{player}", player.getName())
+            );
+        }
 
         wrongAnswerCooldowns.clear();
         return true;
@@ -256,8 +256,8 @@ public class ChatGameManager {
 
     private GameDefinition pickWeighted(List<GameDefinition> games) {
         int total = games.stream().mapToInt(GameDefinition::weight).sum();
-        if (total <= 0) return games.get(random.nextInt(games.size()));
-        int roll = random.nextInt(total);
+        if (total <= 0) return games.get(ThreadLocalRandom.current().nextInt(games.size()));
+        int roll = ThreadLocalRandom.current().nextInt(total);
         int acc = 0;
         for (GameDefinition game : games) {
             acc += game.weight();
@@ -272,7 +272,7 @@ public class ChatGameManager {
         for (char c : word.toCharArray()) chars.add(c);
         String original = word.toLowerCase(Locale.ROOT);
         for (int attempt = 0; attempt < 5; attempt++) {
-            Collections.shuffle(chars);
+            Collections.shuffle(chars, ThreadLocalRandom.current());
             StringBuilder sb = new StringBuilder();
             for (char c : chars) sb.append(c);
             if (!sb.toString().equalsIgnoreCase(original)) return sb.toString();

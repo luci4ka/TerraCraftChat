@@ -72,6 +72,8 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         instance = this;
+        // Пул виртуальных потоков мог быть закрыт при предыдущем выключении
+        Tasks.init();
 
         int pluginId = 34792;
         new Metrics(this, pluginId);
@@ -80,7 +82,11 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
         loadConfigs();
 
         this.storageManager = new StorageManager(this);
-        this.storageManager.init();
+        if (chatConfig.modules().storage()) {
+            this.storageManager.init();
+        } else {
+            getLogger().warning("Модуль storage отключён в config.yml — БД-функции работают без сохранения.");
+        }
 
         this.translationManager = new TranslationManager(this);
         this.translationManager.loadAll();
@@ -110,7 +116,9 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
                 chatConfig.delete().ttlSeconds()
         );
 
-        loadHistoryFromDbAsync();
+        if (chatConfig.modules().history()) {
+            loadHistoryFromDbAsync();
+        }
 
         scheduleMaintenance();
 
@@ -137,7 +145,7 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
         this.autoBroadcast = new AutoBroadcast(this, chatConfig);
         this.autoBroadcast.start();
 
-        if (chatConfig.logging().enabled()) {
+        if (chatConfig.modules().logging() && chatConfig.logging().enabled()) {
             this.chatLogger = new ChatLogger(this);
             this.chatLogger.open();
         }
@@ -158,11 +166,14 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
         this.chatGameManager.start();
 
         // Update checker
-        this.updateNotifier = new UpdateNotifier(this);
-        this.updateNotifier.checkAsync();
+        if (chatConfig.modules().updateChecker()) {
+            this.updateNotifier = new UpdateNotifier(this);
+            this.updateNotifier.checkAsync();
+        }
 
         // PAPI
-        if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
+        if (chatConfig.modules().placeholders()
+                && getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
             this.chatPlaceholders = new ChatPlaceholders(this);
             this.chatPlaceholders.register();
             getLogger().info("PlaceholderAPI expansion: %terracraftchat_...%");
@@ -201,8 +212,12 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
     // ============================================================
 
     private void loadChannels() {
+        loadChannels(chatConfig);
+    }
+
+    private void loadChannels(ChatConfig config) {
         List<Channel> list = new ArrayList<>();
-        var section = chatConfig.channels();
+        var section = config.channels();
 
         for (var entry : section.channels().entrySet()) {
             var e = entry.getValue();
@@ -243,6 +258,7 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
         getLogger().info("");
         getLogger().info(" Storage:");
         getLogger().info("   Type:           MineSQL");
+        getLogger().info("   Module:         " + status(chatConfig.modules().storage()));
         getLogger().info("   Available:      " + status(storageManager.isAvailable()));
         getLogger().info("   Table prefix:   " + chatConfig.storage().tablePrefix());
         getLogger().info("");
@@ -261,13 +277,46 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
         getLogger().info("   Chat Games:     " + status(chatConfig.chatGames().enabled())
                 + (chatGameManager != null && chatGameManager.isManuallyDisabled()
                 ? " (manually disabled)" : ""));
-        getLogger().info("   Logging:        " + status(chatConfig.logging().enabled()));
+        getLogger().info("   Logging:        " + status(chatConfig.modules().logging() && chatConfig.logging().enabled()));
+        getLogger().info("");
+        getLogger().info(" Modules:");
+        getLogger().info("   Disabled:       " + disabledModules());
         getLogger().info("");
         getLogger().info(" Loaded:");
         getLogger().info("   Locales:        " + translationManager.getLocaleCount());
         getLogger().info("   Emojis:         " + emojiManager.size());
         getLogger().info("   Games:          " + gamesConfig.getGames().size());
         getLogger().info("--------------------------------------------------");
+    }
+
+    /** Список выключенных в конфиге модулей (для стартап-саммари). */
+    private String disabledModules() {
+        var m = chatConfig.modules();
+        List<String> off = new ArrayList<>();
+        if (!m.chat()) off.add("chat");
+        if (!m.channels()) off.add("channels");
+        if (!m.threads()) off.add("threads");
+        if (!m.mentions()) off.add("mentions");
+        if (!m.moderation()) off.add("moderation");
+        if (!m.rp()) off.add("rp");
+        if (!m.socialSpy()) off.add("socialSpy");
+        if (!m.delete()) off.add("delete");
+        if (!m.logging()) off.add("logging");
+        if (!m.discord()) off.add("discord");
+        if (!m.autobroadcast()) off.add("autobroadcast");
+        if (!m.emoji()) off.add("emoji");
+        if (!m.localAnswers()) off.add("localAnswers");
+        if (!m.chatGames()) off.add("chatGames");
+        if (!m.groups()) off.add("groups");
+        if (!m.privateMessages()) off.add("privateMessages");
+        if (!m.ignore()) off.add("ignore");
+        if (!m.nicks()) off.add("nicks");
+        if (!m.history()) off.add("history");
+        if (!m.display()) off.add("display");
+        if (!m.placeholders()) off.add("placeholders");
+        if (!m.updateChecker()) off.add("updateChecker");
+        if (!m.storage()) off.add("storage");
+        return off.isEmpty() ? "none" : String.join(", ", off);
     }
 
     private String status(Plugin plugin) {
@@ -294,6 +343,7 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
             new PermissionSpec("terracraftchat.ignore", PermissionDefault.TRUE),
             new PermissionSpec("terracraftchat.thread", PermissionDefault.TRUE),
             new PermissionSpec("terracraftchat.nick", PermissionDefault.OP),
+            new PermissionSpec("terracraftchat.rp", PermissionDefault.TRUE),
 
             new PermissionSpec("terracraftchat.emoji", PermissionDefault.TRUE),
             new PermissionSpec("terracraftchat.item", PermissionDefault.TRUE),
@@ -344,70 +394,113 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
     // ============================================================
 
     public void loadConfigs() {
+        this.chatConfig = loadConfig();
+    }
+
+    private ChatConfig loadConfig() {
         Path dataFolder = getDataFolder().toPath();
         Path configPath = dataFolder.resolve("config.yml");
-        this.chatConfig = YamlConfigurations.update(configPath, ChatConfig.class);
+        return YamlConfigurations.update(configPath, ChatConfig.class);
+    }
+
+    /**
+     * Применяет конфиг ко всем подсистемам. При исключении вызывающий обязан
+     * откатиться на предыдущий конфиг ({@link #applyConfig(ChatConfig)}).
+     */
+    private void applyConfig(ChatConfig config) {
+        this.chatConfig = config;
+
+        if (autoBroadcast != null) autoBroadcast.reload(config);
+        if (discordWebhook != null) discordWebhook.reload(config);
+        if (localAnswerManager != null) localAnswerManager.reload(config);
+        if (ruleManager != null) ruleManager.reload();
+
+        this.gamesConfig.load();
+        // chatGameManager.reload сохраняет manuallyDisabled
+        this.chatGameManager.reload(config);
+
+        this.emojiManager.load();
+
+        this.chatFormatter.reload(config);
+        this.threadManager.reload(config, chatFormatter);
+        this.headDisplayManager.reload(config.display().headDisplayDuration());
+        this.chatMessageRegistry.reload(
+                config.delete().cacheSize(),
+                config.delete().ttlSeconds()
+        );
+        this.chatMessageRegistry.cleanup();
+
+        this.chatModerator.reload(config);
+
+        boolean loggingOn = config.modules().logging() && config.logging().enabled();
+        if (loggingOn && chatLogger == null) {
+            this.chatLogger = new ChatLogger(this);
+            this.chatLogger.open();
+        } else if (!loggingOn && chatLogger != null) {
+            this.chatLogger.close();
+            this.chatLogger = null;
+        }
+
+        // Модуль display отключён — убираем активные дисплеи над головами
+        if (!config.modules().display()) {
+            this.headDisplayManager.shutdown();
+        }
+
+        // Модуль ников отключён — возвращаем игрокам обычные имена
+        if (!config.modules().nicks()) {
+            this.nickManager.resetAllOnline();
+        }
+
+        // PAPI-расширение регистрируется/снимается динамически
+        boolean papiPresent = getServer().getPluginManager().getPlugin("PlaceholderAPI") != null;
+        if (config.modules().placeholders() && papiPresent) {
+            if (this.chatPlaceholders == null) {
+                this.chatPlaceholders = new ChatPlaceholders(this);
+                this.chatPlaceholders.register();
+            }
+        } else if (!config.modules().placeholders() && this.chatPlaceholders != null) {
+            this.chatPlaceholders.unregister();
+            this.chatPlaceholders = null;
+        }
+
+        this.translationManager.reload();
+        loadChannels(config);
+
+        // Сброс кэшей
+        this.skinHeadCache.invalidateAll();
+        this.groupManager.invalidateAllCache();
+        if (chatPlaceholders != null) {
+            chatPlaceholders.invalidateAll();
+        }
     }
 
     public boolean reload() {
         ChatConfig oldConfig = this.chatConfig;
+        ChatConfig newConfig;
         try {
-            loadConfigs();
+            newConfig = loadConfig();
         } catch (Exception ex) {
             getLogger().severe("Ошибка загрузки конфига: " + ex.getMessage());
-            this.chatConfig = oldConfig;
             return false;
         }
 
         try {
-            if (autoBroadcast != null) autoBroadcast.reload(chatConfig);
-            if (discordWebhook != null) discordWebhook.reload(chatConfig);
-            if (localAnswerManager != null) localAnswerManager.reload(chatConfig);
-            if (ruleManager != null) ruleManager.reload();
-
-            this.gamesConfig.load();
-            // chatGameManager.reload сохраняет manuallyDisabled
-            this.chatGameManager.reload(chatConfig);
-
-            this.emojiManager.load();
-
-            this.chatFormatter.reload(chatConfig);
-            this.threadManager.reload(chatConfig, chatFormatter);
-            this.headDisplayManager.reload(chatConfig.display().headDisplayDuration());
-            this.chatMessageRegistry.reload(
-                    chatConfig.delete().cacheSize(),
-                    chatConfig.delete().ttlSeconds()
-            );
-            this.chatMessageRegistry.cleanup();
-
-            this.chatModerator.reload(chatConfig);
-
-            if (chatConfig.logging().enabled() && chatLogger == null) {
-                this.chatLogger = new ChatLogger(this);
-                this.chatLogger.open();
-            } else if (!chatConfig.logging().enabled() && chatLogger != null) {
-                this.chatLogger.close();
-                this.chatLogger = null;
-            }
-
-            this.translationManager.reload();
-            loadChannels();
-
-            // Сброс кэшей
-            this.skinHeadCache.invalidateAll();
-            this.groupManager.invalidateAllCache();
-            if (chatPlaceholders != null) {
-                chatPlaceholders.invalidateAll();
-            }
+            applyConfig(newConfig);
         } catch (Exception ex) {
-            getLogger().severe("Ошибка применения конфига: " + ex.getMessage());
-            ex.printStackTrace();
+            getLogger().log(java.util.logging.Level.SEVERE,
+                    "Ошибка применения конфига — откатываюсь на предыдущий", ex);
             this.chatConfig = oldConfig;
+            try {
+                applyConfig(oldConfig);
+            } catch (Exception rollbackEx) {
+                getLogger().log(java.util.logging.Level.SEVERE,
+                        "Ошибка отката конфига", rollbackEx);
+            }
             return false;
         }
 
-        getLogger().warning("MineSQL настройки (host/db/user) НЕ перезагружены. "
-                + "Используйте /minesql reload или рестарт сервера.");
+        getLogger().warning("MineSQL настройки (host/db/user/table-prefix) и модуль storage "
+                + "НЕ перезагружены. Используйте /minesql reload или рестарт сервера.");
 
         getLogger().info("Configuration reloaded.");
         return true;
@@ -424,7 +517,7 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
 
         // Чистка истории по TTL
         getServer().getAsyncScheduler().runAtFixedRate(this, task -> {
-            if (!storageManager.isAvailable()) return;
+            if (!storageManager.isAvailable() || !chatConfig.modules().history()) return;
             long cutoff = System.currentTimeMillis()
                     - (chatConfig.delete().ttlSeconds() * 1000L);
             storageManager.cleanupHistory(cutoff);
@@ -432,9 +525,17 @@ public final class TerraCraftChatPlugin extends JavaPlugin {
 
         // Чистка просроченных игноров
         getServer().getAsyncScheduler().runAtFixedRate(this, task -> {
-            if (!storageManager.isAvailable()) return;
+            if (!storageManager.isAvailable() || !chatConfig.modules().ignore()) return;
             storageManager.cleanupExpiredIgnores(System.currentTimeMillis());
         }, 1, 1, TimeUnit.MINUTES);
+
+        // Чистка rules_log и chat_group_history по тому же TTL
+        getServer().getAsyncScheduler().runAtFixedRate(this, task -> {
+            if (!storageManager.isAvailable()) return;
+            long cutoff = System.currentTimeMillis()
+                    - (chatConfig.delete().ttlSeconds() * 1000L);
+            storageManager.cleanupAuxiliaryLogs(cutoff);
+        }, 15, 15, TimeUnit.MINUTES);
     }
 
     /**

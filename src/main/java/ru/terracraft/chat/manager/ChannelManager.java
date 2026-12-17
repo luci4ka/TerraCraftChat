@@ -95,7 +95,16 @@ public class ChannelManager {
                 });
     }
 
+    private boolean channelsEnabled() {
+        if (plugin == null) return true;
+        var cfg = plugin.getChatConfig();
+        return cfg == null || cfg.modules().channels();
+    }
+
     public Resolved resolve(Player sender, String message) {
+        if (!channelsEnabled()) {
+            return new Resolved(defaultChannel, message);
+        }
         List<Channel> pref = this.prefixed;
         for (Channel channel : pref) {
             String stripped = channel.stripPrefix(message);
@@ -118,6 +127,7 @@ public class ChannelManager {
 
     public boolean canUse(Player player, Channel channel) {
         if (channel == null) return false;
+        if (!channelsEnabled()) return true;
         String permission = channel.permission();
         if (permission == null || permission.isEmpty()) return true;
         return player.hasPermission(permission);

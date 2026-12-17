@@ -2,7 +2,6 @@ package ru.terracraft.chat.listener;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.minimessage.translation.Argument;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -45,8 +44,11 @@ public class ChatListener implements Listener {
         this.formatter = formatter;
     }
 
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
+        // Модуль chat отключён — не вмешиваемся в ванильный чат
+        if (!plugin.getChatConfig().modules().chat()) return;
+
         // Плагин сам рендерит и рассылает сообщение (нужно для кнопок удаления,
         // тредов и перерисовки чата).
         event.setCancelled(true);
@@ -79,19 +81,14 @@ public class ChatListener implements Listener {
         );
 
         ChatModerator moderator = plugin.getChatModerator();
-        ChatModerator.Outcome outcome = moderator.check(senderId, resolved.message(), bypass);
+        // Атомарно (per-player lock): проверка + запись исходного сообщения.
+        // Кулдаун канала (если задан) важнее глобального.
+        ChatModerator.Outcome outcome = moderator.checkAndRecord(
+                senderId, resolved.message(), bypass, channel.cooldown());
 
-        // ВАЖНО: записываем ИСХОДНОЕ сообщение (без цензуры),
-        // чтобы DUPLICATE/LEVENSHTEIN сравнивали оригиналы.
         final String actualMessage = switch (outcome) {
-            case ChatModerator.Outcome.Allowed allowed -> {
-                moderator.record(senderId, resolved.message());
-                yield allowed.message();
-            }
-            case ChatModerator.Outcome.Censored censored -> {
-                moderator.record(senderId, resolved.message());
-                yield censored.message();
-            }
+            case ChatModerator.Outcome.Allowed allowed -> allowed.message();
+            case ChatModerator.Outcome.Censored censored -> censored.message();
             case ChatModerator.Outcome.Blocked blocked -> {
                 reportBlocked(sender, blocked);
                 yield null;
@@ -120,31 +117,20 @@ public class ChatListener implements Listener {
             }
         }
 
-        Tasks.sync(plugin, () -> {
-            if (!sender.isOnline()) return;
-            switch (blocked.reason()) {
-                case COOLDOWN -> MessageUtil.send(sender, "chat.cooldown",
-                        Argument.string("seconds", String.valueOf(blocked.cooldownRemaining())));
-                case DUPLICATE -> MessageUtil.send(sender, "chat.duplicate");
-                case FLOOD -> MessageUtil.send(sender, "chat.flood");
-                case SIMILAR -> MessageUtil.send(sender, "chat.similar");
-                case SWEAR_BLOCK -> MessageUtil.send(sender, "chat.swear");
-                case ADVERTISEMENT -> MessageUtil.send(sender, "chat.anti-ad");
-                case CRASH -> MessageUtil.send(sender, "chat.crash");
-                default -> { }
-            }
-        });
+        MessageUtil.notifyBlocked(plugin, sender, blocked);
     }
 
     private void handleMessage(Player sender, UUID senderId, String actualMessage, Channel channel) {
         if (!sender.isOnline()) return;
 
         // === RULE ENGINE (main, т.к. dispatchCommand) ===
-        Rule rule = plugin.getRuleManager().match(actualMessage);
-        if (rule != null) {
-            plugin.getRuleManager().execute(rule, sender);
-            if (rule.cancelMessage()) {
-                return; // сообщение не рассылаем
+        if (plugin.getChatConfig().modules().moderation()) {
+            Rule rule = plugin.getRuleManager().match(actualMessage);
+            if (rule != null) {
+                plugin.getRuleManager().execute(rule, sender);
+                if (rule.cancelMessage()) {
+                    return; // сообщение не рассылаем
+                }
             }
         }
 
@@ -172,7 +158,7 @@ public class ChatListener implements Listener {
 
         // Сохраняем в БД (async) — для истории и тредов после перезахода
         var storage = plugin.getStorageManager();
-        if (storage != null) {
+        if (storage != null && plugin.getChatConfig().modules().history()) {
             storage.saveMessage(
                     registered.getId(),
                     sender.getUniqueId(),
@@ -189,19 +175,26 @@ public class ChatListener implements Listener {
             storage.saveMessageViewers(registered.getId(), viewerIds);
         }
 
-        // Конверт (PAPI, &-коды, голова) считается ОДИН раз на сообщение,
-        // а не для каждого зрителя.
+        // Конверт (PAPI, &-коды, голова) и разбор сообщения (эмодзи, упоминания,
+        // [item], ссылки) считаются ОДИН раз на сообщение, а не для каждого зрителя.
         ChatFormatter.Envelope envelope = formatter.envelope(sender, channel.formatKey());
+        ChatFormatter.PreparedMessage prepared = formatter.prepareMessage(sender, actualMessage);
         for (Player viewer : viewers) {
             viewer.sendMessage(formatter.formatChannel(
-                    sender, actualMessage, viewer, envelope, registered.getId()));
+                    sender, prepared, viewer, envelope, registered.getId()));
         }
 
-        handleSideEffects(sender, channel, envelope, actualMessage, viewers);
+        // Локальный канал, который никому, кроме отправителя, не виден
+        if (!channel.isGlobal() && viewers.size() == 1) {
+            sender.sendMessage(formatter.formatNoOneNearby());
+        }
+
+        handleSideEffects(sender, channel, envelope, prepared, actualMessage, viewers);
     }
 
     private void handleSideEffects(Player sender, Channel channel,
                                    ChatFormatter.Envelope envelope,
+                                   ChatFormatter.PreparedMessage prepared,
                                    String message, List<Player> viewers) {
         String type = channel.isGlobal() ? "GLOBAL" : "LOCAL";
         log(type, sender, message);
@@ -217,13 +210,14 @@ public class ChatListener implements Listener {
         if (channel.isPublic()) {
             plugin.getDiscordWebhook().queue(
                     sender.getName(), sender.getWorld().getName(), message);
-            plugin.getLocalAnswerManager().checkAndRespond(message);
+            plugin.getLocalAnswerManager().checkAndRespond(sender, message, channel, viewers);
         }
 
         if (!channel.isGlobal()
+                && plugin.getChatConfig().modules().display()
                 && plugin.getChatConfig().display().headDisplayEnabled()) {
             Component head = formatter.formatChannel(
-                    sender, message, sender, envelope, null);
+                    sender, prepared, sender, envelope, null);
             headDisplayManager.showMessage(sender, head);
         }
     }

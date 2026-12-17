@@ -42,7 +42,7 @@ class PluginManifestTest {
         assertAll(
                 () -> assertEquals("TerraCraftChat", manifest.get("name")),
                 () -> assertEquals("ru.terracraft.chat.TerraCraftChatPlugin", manifest.get("main")),
-                () -> assertEquals("26.3", manifest.get("api-version")),
+                () -> assertEquals("26.2", manifest.get("api-version")),
                 () -> assertNotNull(manifest.get("version"))
         );
     }
@@ -96,6 +96,7 @@ class PluginManifestTest {
         List<String> expected = List.of(
                 "terracraftchat.color", "terracraftchat.msg", "terracraftchat.reply",
                 "terracraftchat.ignore", "terracraftchat.thread", "terracraftchat.nick",
+                "terracraftchat.rp",
                 "terracraftchat.emoji", "terracraftchat.item", "terracraftchat.inv",
                 "terracraftchat.inv.admin", "terracraftchat.broadcast", "terracraftchat.admin",
                 "terracraftchat.socialspy", "terracraftchat.moderator",

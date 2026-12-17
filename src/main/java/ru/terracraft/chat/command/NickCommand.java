@@ -39,6 +39,8 @@ public class NickCommand {
                 .withPermission("terracraftchat.nick")
                 .withArguments(new GreedyStringArgument("nickname"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().nicks())) return;
                     String raw = ((String) args.get("nickname")).trim();
 
                     if (raw.isEmpty()) {
@@ -131,6 +133,8 @@ public class NickCommand {
         new CommandAPICommand("nickreset")
                 .withPermission("terracraftchat.nick")
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().nicks())) return;
                     plugin.getNickManager().resetNick(sender);
                     MessageUtil.sendPrefixed(sender, "chat.nick-reset");
                 })

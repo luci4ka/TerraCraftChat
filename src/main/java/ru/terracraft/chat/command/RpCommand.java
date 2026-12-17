@@ -10,13 +10,22 @@ import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import ru.terracraft.chat.TerraCraftChatPlugin;
+import ru.terracraft.chat.moderation.ChatModerator;
+import ru.terracraft.chat.util.MessageUtil;
 
-import java.util.Random;
+import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * RP-команды: /me, /do, /try, /roll.
+ *
+ * <p>Требуют право {@code terracraftchat.rp} и проходят ту же модерацию
+ * (anti-crash, реклама, кулдаун, мат, капс), что и обычный чат.
+ */
 public class RpCommand {
 
+    private static final String PERMISSION = "terracraftchat.rp";
+
     private final TerraCraftChatPlugin plugin;
-    private final Random random = new Random();
 
     public RpCommand(TerraCraftChatPlugin plugin) {
         this.plugin = plugin;
@@ -28,7 +37,8 @@ public class RpCommand {
                 .then(Commands.argument("action", StringArgumentType.greedyString())
                         .executes(ctx -> {
                             if (!(ctx.getSource().getSender() instanceof Player sender)) return 0;
-                            String action = StringArgumentType.getString(ctx, "action");
+                            String action = moderate(sender, StringArgumentType.getString(ctx, "action"));
+                            if (action == null) return 0;
                             broadcastRp(sender, plugin.getChatFormatter().formatMe(sender, action, sender));
                             return 1;
                         }));
@@ -38,7 +48,8 @@ public class RpCommand {
                 .then(Commands.argument("action", StringArgumentType.greedyString())
                         .executes(ctx -> {
                             if (!(ctx.getSource().getSender() instanceof Player sender)) return 0;
-                            String action = StringArgumentType.getString(ctx, "action");
+                            String action = moderate(sender, StringArgumentType.getString(ctx, "action"));
+                            if (action == null) return 0;
                             broadcastRp(sender, plugin.getChatFormatter().formatDo(sender, action, sender));
                             return 1;
                         }));
@@ -48,8 +59,9 @@ public class RpCommand {
                 .then(Commands.argument("action", StringArgumentType.greedyString())
                         .executes(ctx -> {
                             if (!(ctx.getSource().getSender() instanceof Player sender)) return 0;
-                            String action = StringArgumentType.getString(ctx, "action");
-                            boolean success = random.nextBoolean();
+                            String action = moderate(sender, StringArgumentType.getString(ctx, "action"));
+                            if (action == null) return 0;
+                            boolean success = ThreadLocalRandom.current().nextBoolean();
                             broadcastRp(sender, plugin.getChatFormatter().formatTry(sender, action, success, sender));
                             return 1;
                         }));
@@ -58,15 +70,17 @@ public class RpCommand {
         LiteralArgumentBuilder<CommandSourceStack> roll = Commands.literal("roll")
                 .executes(ctx -> {
                     if (!(ctx.getSource().getSender() instanceof Player sender)) return 0;
-                    int result = random.nextInt(6) + 1;
+                    if (!checkPermission(sender)) return 0;
+                    int result = ThreadLocalRandom.current().nextInt(6) + 1;
                     broadcastRp(sender, plugin.getChatFormatter().formatRoll(sender, result, 6, sender));
                     return 1;
                 })
                 .then(Commands.argument("max", IntegerArgumentType.integer(1, 1000))
                         .executes(ctx -> {
                             if (!(ctx.getSource().getSender() instanceof Player sender)) return 0;
+                            if (!checkPermission(sender)) return 0;
                             int max = IntegerArgumentType.getInteger(ctx, "max");
-                            int result = random.nextInt(max) + 1;
+                            int result = ThreadLocalRandom.current().nextInt(max) + 1;
                             broadcastRp(sender, plugin.getChatFormatter().formatRoll(sender, result, max, sender));
                             return 1;
                         }));
@@ -81,6 +95,46 @@ public class RpCommand {
                     event.registrar().register(roll.build());
                 }
         );
+    }
+
+    private boolean checkPermission(Player sender) {
+        if (!MessageUtil.requireModule(sender, plugin.getChatConfig().modules().rp())) {
+            return false;
+        }
+        if (sender.hasPermission(PERMISSION)) return true;
+        MessageUtil.sendPrefixed(sender, "chat.no-permission");
+        return false;
+    }
+
+    /**
+     * Проверяет право и прогоняет текст через модерацию чата.
+     *
+     * @return отмодерированный текст или {@code null}, если сообщение заблокировано
+     */
+    private String moderate(Player sender, String action) {
+        if (!checkPermission(sender)) return null;
+
+        ChatModerator.Bypass bypass = new ChatModerator.Bypass(
+                sender.hasPermission("terracraftchat.bypass.ads"),
+                sender.hasPermission("terracraftchat.bypass.swear"),
+                sender.hasPermission("terracraftchat.bypass.levenshtein"),
+                sender.hasPermission("terracraftchat.bypass.flood"),
+                sender.hasPermission("terracraftchat.bypass.crash"),
+                sender.hasPermission("terracraftchat.bypass.cooldown"),
+                sender.hasPermission("terracraftchat.bypass.duplicate")
+        );
+
+        ChatModerator.Outcome outcome = plugin.getChatModerator()
+                .checkAndRecord(sender.getUniqueId(), action, bypass, 0);
+
+        return switch (outcome) {
+            case ChatModerator.Outcome.Allowed allowed -> allowed.message();
+            case ChatModerator.Outcome.Censored censored -> censored.message();
+            case ChatModerator.Outcome.Blocked blocked -> {
+                MessageUtil.notifyBlocked(plugin, sender, blocked);
+                yield null;
+            }
+        };
     }
 
     /**

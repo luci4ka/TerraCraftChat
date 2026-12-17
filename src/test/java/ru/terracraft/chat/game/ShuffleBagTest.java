@@ -15,7 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("ShuffleBag — мешок без повторов")
 class ShuffleBagTest {
 
-    @Test
     @DisplayName("за один проход выдаёт все элементы ровно по разу")
     @RepeatedTest(20)
     void yieldsEveryItemOnce() {

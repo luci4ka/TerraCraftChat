@@ -20,6 +20,8 @@ public class ChatPurgeCommand {
                         .withPermission("terracraftchat.admin")
                         .withArguments(new IntegerArgument("days", 1, 3650))
                         .executes((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().history())) return;
                             int days = (int) args.get("days");
                             long cutoff = System.currentTimeMillis()
                                     - (days * 86_400_000L);

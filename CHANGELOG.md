@@ -7,6 +7,74 @@
 
 ## [Unreleased]
 
+### Добавлено
+- **Секция `modules:` в `config.yml`** — каждый модуль плагина можно полностью отключить
+  (`chat`, `channels`, `threads`, `mentions`, `moderation`, `rp`, `socialSpy`, `delete`,
+  `logging`, `discord`, `autobroadcast`, `emoji`, `localAnswers`, `chatGames`, `groups`,
+  `privateMessages`, `ignore`, `nicks`, `history`, `display`, `placeholders`,
+  `updateChecker`, `storage`). Команды выключенного модуля отвечают `chat.module-disabled`
+  (новый ключ локализации во всех языках), переключатели применяются на `/chat reload`
+  (кроме `storage`); в стартап-саммари выводится список выключенных модулей.
+
+### Изменено
+- **Локальные ответы (`localAnswers`)**: добавлены кулдаун на игрока (`playerCooldownSeconds`),
+  кулдаун на тему/ответ (`topicCooldownSeconds`), задержка ответа (`responseDelayTicks`,
+  эффект «печатает»), подстановка `%player%` и плейсхолдеров PlaceholderAPI, конвертация
+  `&`/`§`-кодов в MiniMessage, ответ только зрителям локального канала (`radiusOnly`).
+  В комплекте ~16 готовых ответов (наковальня, спавн, правила, донат, Discord, сайт, команды, дом/телепорт, кит, зачарования, порталы в Незер/Край, игнор, треды, еда, каналы, лаги), порядок правил сохраняется (LinkedHashMap).
+  Ответы пишутся в `ChatLogger` с типом `BOT`, кулдаун игрока чистится при выходе.
+- **Целевая платформа — Paper 26.2**: `api-version: '26.2'`, `paper-api: 26.2.build.1267-stable`,
+  MockBukkit v26.2. Продовый и тестовый classpath теперь совпадают (раньше тесты
+  принудительно собирались под 26.2, а основной код — под 26.3).
+- **Планировщики**: legacy `Bukkit.getScheduler()` заменён на Paper
+  `AsyncScheduler` / `GlobalRegionScheduler` (AutoBroadcast, ChatGameManager,
+  HeadDisplayManager, DiscordWebhook, InvTokenManager, DeleteCommand, `Tasks.sync`).
+- **RNG**: `java.util.Random` заменён на `ThreadLocalRandom` (AutoBroadcast,
+  ChatGameManager, ShuffleBag, RpCommand).
+- **Логи**: ошибки асинхронных задач и фоновых операций пишутся со stacktrace.
+
+### Исправлено
+- **`Tasks`**: пул виртуальных потоков пересоздаётся после `onDisable`/повторного
+  включения плагина (раньше после `/reload` все async-задачи молча возвращали `null`);
+  ожидание семафора стало прерываемым.
+- **Персистентность**: `/reply` и `socialspy` больше не стираются из БД при выходе игрока;
+  состояние грузится асинхронно при входе, главный поток не блокируется
+  (`SocialSpyManager` больше не делает `SELECT` в конструкторе).
+- **`IgnoreManager`**: игноры, добавленные во время асинхронной загрузки, больше не теряются
+  (слияние вместо замены сета).
+- **Модерация**: `check + record` выполняются атомарно под per-player локом
+  (`checkAndRecord`) — исключён обход кулдауна/дублей двумя параллельными async-событиями;
+  кулдаун канала (`Channel.cooldown`) теперь реально работает; остаток кулдауна
+  округляется вверх; regex-фильтр мата ограничен по длине.
+- **История**: `loadRecentHistory` выбирает последние сообщения (`ORDER BY timestamp DESC`)
+  и возвращает их в хронологическом порядке.
+- **`ChatLogger`**: сброс на диск больше не выполняется в главном потоке; закрытие
+  синхронизировано с фоновым flush; очередь ограничена (5000 строк).
+- **`DiscordWebhook`**: один выделенный виртуальный поток на отправку (порядок,
+  отсутствие гонок flush/retry), `HttpClient` закрывается в `stop()`, финальный flush
+  выполняется синхронно с таймаутом, `reload()` не блокирует main.
+- **`AutoBroadcast`**: `&`-коды снова работают (legacy serializer с hex), эвристика
+  ключей перевода ограничена форматом `a.b.c`.
+- **Группы**: сообщения проходят модерацию и пишутся в `ChatLogger`; активную группу
+  нельзя выбрать, не будучи участником; все записи идут через writer-очередь;
+  `chat_group_history` и `rules_log` чистятся по TTL.
+- **`/chat stats`**: исправлен NPE при ошибке запроса к БД (+ новый ключ локализации
+  `chat.stats-failed`).
+- **RP-команды** (`/me`, `/do`, `/try`, `/roll`): требуют право `terracraftchat.rp`
+  и проходят модерацию чата.
+- **`/inv_show`**: право `terracraftchat.inv` проверяется явно, предметы в GUI клонируются.
+- **`IgnoreCommand`**: защита от переполнения `long` при разборе времени.
+- **Reload**: при ошибке применения конфига выполняется полный откат на предыдущий.
+- **Форматирование**: сообщение разбирается один раз на отправителя
+  (`ChatFormatter.PreparedMessage`), а не на каждого зрителя; упоминания используют
+  `mentions.highlight`; формат групп вынесен в `formats.group`; локальный канал
+  без зрителей показывает `formats.noOneNearby`; `ChatListener` слушает на `HIGHEST`.
+- **`HeadDisplayManager`**: один общий таймер на все `TextDisplay` вместо двух задач
+  на игрока; `ex.printStackTrace()` заменён на логгер.
+- **Эмодзи/локальные ответы**: кэши стали иммутабельными снимками (безопасный reload).
+- **`ShuffleBagTest`**: убрана конфликтующая аннотация `@Test` + `@RepeatedTest`.
+- **ShadowJar**: relocation-префикс приведён к `ru.terracraft.chat.libs.*`.
+
 ### Планируется
 - Discord → игра (через бота, а не webhook)
 - Дополнительные языки (uk, be, kk)

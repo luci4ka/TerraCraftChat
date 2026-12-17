@@ -21,11 +21,10 @@ repositories {
 // ============================================================
 
 ext {
-    paperApiVersion = '26.3.build.253-stable'
-    // MockBukkit собирается под конкретную версию игры: берём ту, для которой
-    // есть релиз, и жёстко фиксируем её только для тестового classpath.
+    // Целевая платформа — Paper 26.2. MockBukkit v26.2 собирается под ту же
+    // версию API, поэтому продовый и тестовый classpath совпадают.
+    paperApiVersion = '26.2.build.1267-stable'
     mockBukkitVersion = '4.117.0'
-    mockBukkitPaperApiVersion = '26.2.build.1267-stable'
     commandApiVersion = '12.1.0'
     skinsRestorerVersion = '15.12.6'
     placeholderApiVersion = '2.12.3'
@@ -51,18 +50,12 @@ dependencies {
     implementation 'com.github.ez-plugins:mc-plugin-update-notifier:1.0.0'
 
     // ==================== TESTS ====================
-    testImplementation "io.papermc.paper:paper-api:${mockBukkitPaperApiVersion}"
+    testImplementation "io.papermc.paper:paper-api:${paperApiVersion}"
     testImplementation "net.skinsrestorer:skinsrestorer-api:${skinsRestorerVersion}"
     testImplementation "de.exlll:configlib-yaml:${configLibVersion}"
     testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion}"
     testImplementation "org.mockbukkit.mockbukkit:mockbukkit-v26.2:${mockBukkitVersion}"
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-// Тестовый classpath должен использовать ту же версию Paper API, что и MockBukkit,
-// иначе MockBukkit падает на несовпадении данных реестров.
-configurations.matching { it.name.toLowerCase().contains('test') }.configureEach {
-    resolutionStrategy.force "io.papermc.paper:paper-api:${mockBukkitPaperApiVersion}"
 }
 
 def targetJavaVersion = 25
@@ -119,9 +112,9 @@ processResources {
 shadowJar {
     archiveClassifier.set('')
 
-    relocate 'org.bstats', 'ru.net.terracraft.chat.libs.bstats'
-    relocate 'de.exlll.configlib', 'ru.net.terracraft.chat.libs.configlib'
-    relocate 'com.github.ezplugins', 'ru.net.terracraft.chat.libs.updater'
+    relocate 'org.bstats', 'ru.terracraft.chat.libs.bstats'
+    relocate 'de.exlll.configlib', 'ru.terracraft.chat.libs.configlib'
+    relocate 'com.github.ezplugins', 'ru.terracraft.chat.libs.updater'
 
     exclude 'META-INF/maven/**'
     exclude 'META-INF/LICENSE*'

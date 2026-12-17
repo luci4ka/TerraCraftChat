@@ -104,9 +104,10 @@ public class StorageManager {
             return;
         }
 
-        // Один поток на все записи: FIFO-порядок + никаких гонок
+        // Один поток на все записи: FIFO-порядок + никаких гонок.
+        // Виртуальный поток: блокирующий JDBC не занимает платформенный поток.
         this.writer = Executors.newSingleThreadExecutor(
-                Thread.ofPlatform().daemon().name("TerraCraftChat-Storage").factory());
+                Thread.ofVirtual().name("TerraCraftChat-Storage-", 0).factory());
     }
 
     /**
@@ -277,6 +278,39 @@ public class StorageManager {
     @FunctionalInterface
     private interface SqlTask {
         void run() throws Exception;
+    }
+
+    /** Задача записи с результатом. */
+    @FunctionalInterface
+    private interface SqlFunction<T> {
+        T apply() throws Exception;
+    }
+
+    /**
+     * Ставит запись в упорядоченную очередь writer-потока и возвращает
+     * future с результатом (или {@code null} при ошибке/недоступном хранилище).
+     */
+    private <T> CompletableFuture<T> writeAsync(String what, SqlFunction<T> task) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        if (!available || writer == null) {
+            future.complete(null);
+            return future;
+        }
+        try {
+            writer.execute(() -> {
+                try {
+                    future.complete(task.apply());
+                } catch (Throwable e) {
+                    plugin.getLogger().log(java.util.logging.Level.WARNING,
+                            "DB " + what + " failed", e);
+                    future.complete(null);
+                }
+            });
+        } catch (Throwable e) {
+            plugin.getLogger().fine("DB " + what + " skipped: " + e.getMessage());
+            future.complete(null);
+        }
+        return future;
     }
 
     private static String placeholders(int count) {
@@ -532,7 +566,7 @@ public class StorageManager {
                 .inTable(tablePrefix + "message_history")
                 .selectColumns("id", "sender_uuid", "sender_name", "channel_id", "raw_message", "timestamp")
                 .addCondition("timestamp", ">=", cutoffMs)
-                .orderBy("timestamp", true)
+                .orderBy("timestamp", false)
                 .setLimit(limit)
                 .build().execute()) {
             ResultSet rs = query.getResultSet();
@@ -543,6 +577,8 @@ public class StorageManager {
         } catch (SQLException e) {
             plugin.getLogger().warning("DB loadRecentHistory: " + e.getMessage());
         }
+        // В БД выбирали последние (DESC) — возвращаем в хронологическом порядке
+        Collections.reverse(result);
         return result;
     }
 
@@ -928,57 +964,46 @@ public class StorageManager {
     //  Group chats
     // ============================================================
 
-    /** Создаёт группу (I/O — вызывать через {@link ru.terracraft.chat.util.Tasks}). */
-    public UUID createGroup(String name, UUID ownerUuid) {
-        if (!available) return null;
-
+    /** Создаёт группу (I/O — вызывать через {@link ru.terracraft.chat.util.Tasks}, результат — join()). */
+    public CompletableFuture<UUID> createGroup(String name, UUID ownerUuid) {
         UUID id = UUID.randomUUID();
-        try {
+        return writeAsync("createGroup", () -> {
             sql().createInsert(tablePrefix + "chat_groups")
                     .setColumnNames("id", "name", "owner_uuid", "created_at")
                     .setParams(id.toString(), name, ownerUuid.toString(), System.currentTimeMillis())
                     .execute();
             return id;
-        } catch (SQLException e) {
-            plugin.getLogger().warning("DB createGroup: " + e.getMessage());
-            return null;
-        }
+        });
     }
 
-    /** @return true если участник добавлен (или уже был) */
-    public boolean addGroupMember(UUID groupId, UUID memberUuid) {
-        if (!available) return false;
-
-        try {
-            sql().createInsert(tablePrefix + "chat_group_members")
-                    .setColumnNames("group_id", "member_uuid")
-                    .setParams(groupId.toString(), memberUuid.toString())
-                    .execute();
-            return true;
-        } catch (SQLException e) {
-            String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
-            // 1062 = Duplicate entry (участник уже в группе) — не ошибка
-            if (msg.contains("duplicate") || msg.contains("1062")) {
+    /** @return true если участник добавлен (или уже был), false при ошибке. */
+    public CompletableFuture<Boolean> addGroupMember(UUID groupId, UUID memberUuid) {
+        return writeAsync("addGroupMember", () -> {
+            try {
+                sql().createInsert(tablePrefix + "chat_group_members")
+                        .setColumnNames("group_id", "member_uuid")
+                        .setParams(groupId.toString(), memberUuid.toString())
+                        .execute();
                 return true;
+            } catch (SQLException e) {
+                String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
+                // 1062 = Duplicate entry (участник уже в группе) — не ошибка
+                if (msg.contains("duplicate") || msg.contains("1062")) {
+                    return true;
+                }
+                throw e;
             }
-            plugin.getLogger().warning("DB addGroupMember: " + e.getMessage());
-            return false;
-        }
+        });
     }
 
-    public boolean removeGroupMember(UUID groupId, UUID memberUuid) {
-        if (!available) return false;
-
-        try {
+    public CompletableFuture<Boolean> removeGroupMember(UUID groupId, UUID memberUuid) {
+        return writeAsync("removeGroupMember", () -> {
             sql().createDelete(tablePrefix + "chat_group_members")
                     .addCondition("group_id", groupId.toString())
                     .addCondition("member_uuid", memberUuid.toString())
                     .build().execute();
             return true;
-        } catch (SQLException e) {
-            plugin.getLogger().warning("DB removeGroupMember: " + e.getMessage());
-            return false;
-        }
+        });
     }
 
     public List<UUID> getGroupMembers(UUID groupId) {
@@ -1048,6 +1073,18 @@ public class StorageManager {
                 .setParams(id.toString(), groupId.toString(), senderUuid.toString(),
                         senderName, message, timestamp)
                 .execute());
+    }
+
+    /** Удаляет старые записи правил и группового чата (retention). */
+    public void cleanupAuxiliaryLogs(long olderThanMs) {
+        write("cleanupAuxiliaryLogs", () -> {
+            sql().createDelete(tablePrefix + "rules_log")
+                    .addCondition("timestamp", "<", olderThanMs)
+                    .build().execute();
+            sql().createDelete(tablePrefix + "chat_group_history")
+                    .addCondition("timestamp", "<", olderThanMs)
+                    .build().execute();
+        });
     }
 
     public record GroupRow(UUID id, String name, UUID ownerUuid, long createdAt) {}

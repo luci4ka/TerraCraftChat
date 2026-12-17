@@ -8,8 +8,10 @@ import ru.terracraft.chat.format.ChatFormatter;
 import ru.terracraft.chat.model.Channel;
 import ru.terracraft.chat.model.ChatMessage;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -52,6 +54,8 @@ public class ChatRedrawManager {
                 .getHistoryFor(viewer.getUniqueId());
 
         ChannelManager channels = plugin.getChannelManager();
+        // Один конверт (PAPI, &-коды, голова) на отправителя+формат в рамках перерисовки
+        Map<String, ChatFormatter.Envelope> envelopes = new HashMap<>();
 
         for (ChatMessage message : history) {
             if (message.getId().equals(removedId)) continue;
@@ -72,11 +76,15 @@ public class ChatRedrawManager {
 
             Component formatted;
             if (channel != null && sender != null) {
+                String formatKey = channel.formatKey();
+                String envelopeKey = sender.getUniqueId() + "|" + formatKey;
+                ChatFormatter.Envelope envelope = envelopes.computeIfAbsent(
+                        envelopeKey, k -> formatter.envelope(sender, formatKey));
                 formatted = formatter.formatChannel(
                         sender,
                         message.getRawMessage(),
                         viewer,
-                        formatter.envelope(sender, channel.formatKey()),
+                        envelope,
                         message.getId()
                 );
             } else {
@@ -89,6 +97,7 @@ public class ChatRedrawManager {
             viewer.sendMessage(formatted);
 
             // === Ответы в треде ===
+            if (!plugin.getChatConfig().modules().threads()) continue;
             for (ChatMessage.ThreadReply reply : message.getThread()) {
                 if (plugin.getIgnoreManager().isIgnoring(viewer.getUniqueId(), reply.authorId())) {
                     continue;

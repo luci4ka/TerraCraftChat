@@ -42,6 +42,8 @@ public class ChatHistoryCommand {
                                 new IntegerArgument("page", 1, 1000)
                         )
                         .executesPlayer((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().history())) return;
                             List<PlayerProfile> profiles = asProfiles(args.get("target"));
                             if (profiles.isEmpty()) return;
 

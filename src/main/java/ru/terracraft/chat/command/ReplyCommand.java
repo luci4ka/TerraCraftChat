@@ -24,6 +24,8 @@ public class ReplyCommand {
                 .withPermission("terracraftchat.reply")
                 .withArguments(new GreedyStringArgument("message"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().privateMessages())) return;
                     String message = (String) args.get("message");
 
                     ReplyManager replyManager = plugin.getReplyManager();

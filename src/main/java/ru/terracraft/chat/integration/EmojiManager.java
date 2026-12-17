@@ -16,7 +16,8 @@ public class EmojiManager {
     public static final String EMOJI_MARKER_END = "\u0006";
 
     private final TerraCraftChatPlugin plugin;
-    private final Map<String, String> emojis = new HashMap<>();
+    /** Иммутабельный снимок: reload подменяет карту целиком. */
+    private volatile Map<String, String> emojis = Map.of();
 
     private static final Pattern EMOJI_PATTERN = Pattern.compile(":([a-z0-9_]+):");
     private static final Pattern EMOJI_MARKER_PATTERN = Pattern.compile(
@@ -31,8 +32,6 @@ public class EmojiManager {
      * Загружает emojis.yml из папки плагина (или из ресурсов, если файла нет).
      */
     public void load() {
-        emojis.clear();
-
         File file = new File(plugin.getDataFolder(), "emojis.yml");
         if (!file.exists()) {
             try {
@@ -43,15 +42,17 @@ public class EmojiManager {
             }
         }
 
+        Map<String, String> loaded = new HashMap<>();
         YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
         for (String key : yaml.getKeys(false)) {
             String value = yaml.getString(key);
             if (value != null) {
-                emojis.put(key.toLowerCase(java.util.Locale.ROOT), value);
+                loaded.put(key.toLowerCase(java.util.Locale.ROOT), value);
             }
         }
 
-        plugin.getLogger().info("Загружено эмодзи: " + emojis.size());
+        this.emojis = Map.copyOf(loaded);
+        plugin.getLogger().info("Загружено эмодзи: " + loaded.size());
     }
 
     /**
@@ -75,7 +76,8 @@ public class EmojiManager {
      * маркеры в Component через MiniMessage.
      */
     public String replaceWithMarkers(String message) {
-        if (emojis.isEmpty()) {
+        Map<String, String> snapshot = emojis;
+        if (snapshot.isEmpty()) {
             return message;
         }
 
@@ -84,7 +86,7 @@ public class EmojiManager {
 
         while (matcher.find()) {
             String code = matcher.group(1).toLowerCase(java.util.Locale.ROOT);
-            if (emojis.containsKey(code)) {
+            if (snapshot.containsKey(code)) {
                 matcher.appendReplacement(result,
                         Matcher.quoteReplacement(EMOJI_MARKER_START + code + EMOJI_MARKER_END));
             } else {

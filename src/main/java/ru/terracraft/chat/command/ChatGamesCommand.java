@@ -20,6 +20,8 @@ public class ChatGamesCommand {
                 .withPermission("terracraftchat.admin")
                 // /chatgames — статус
                 .executes((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().chatGames())) return;
                     var mgr = plugin.getChatGameManager();
                     boolean disabled = mgr.isManuallyDisabled();
                     boolean active = mgr.hasActiveGame();
@@ -40,6 +42,8 @@ public class ChatGamesCommand {
                 // /chatgames toggle
                 .withSubcommand(new CommandAPICommand("toggle")
                         .executes((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().chatGames())) return;
                             boolean nowOn = plugin.getChatGameManager().toggle();
                             MessageUtil.sendPrefixed(sender,
                                     nowOn ? "chat.chatgames-on" : "chat.chatgames-off");
@@ -48,6 +52,8 @@ public class ChatGamesCommand {
                 // /chatgames on
                 .withSubcommand(new CommandAPICommand("on")
                         .executes((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().chatGames())) return;
                             if (!plugin.getChatGameManager().isManuallyDisabled()) {
                                 MessageUtil.sendPrefixed(sender, "chat.chatgames-already-on");
                                 return;
@@ -59,6 +65,8 @@ public class ChatGamesCommand {
                 // /chatgames off
                 .withSubcommand(new CommandAPICommand("off")
                         .executes((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().chatGames())) return;
                             if (plugin.getChatGameManager().isManuallyDisabled()) {
                                 MessageUtil.sendPrefixed(sender, "chat.chatgames-already-off");
                                 return;

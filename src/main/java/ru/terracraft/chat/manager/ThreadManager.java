@@ -39,6 +39,7 @@ public class ThreadManager {
     }
 
     public void setActive(Player player, UUID parentMessageId) {
+        if (!threadsEnabled()) return;
         activeThread.put(player.getUniqueId(), parentMessageId);
     }
 
@@ -46,16 +47,16 @@ public class ThreadManager {
         activeThread.remove(player.getUniqueId());
     }
 
-    public UUID getActive(Player player) {
-        return activeThread.get(player.getUniqueId());
+    public boolean isActive(Player player) {
+        return threadsEnabled() && activeThread.containsKey(player.getUniqueId());
     }
 
-    public boolean isActive(Player player) {
-        return activeThread.containsKey(player.getUniqueId());
+    private boolean threadsEnabled() {
+        return config.modules().threads() && config.threads().enabled();
     }
 
     public boolean postReply(Player sender, String text) {
-        if (!config.threads().enabled()) {
+        if (!threadsEnabled()) {
             clearActive(sender);
             MessageUtil.sendPrefixed(sender, "chat.thread-disabled");
             return false;
@@ -118,9 +119,5 @@ public class ThreadManager {
 
         clearActive(sender);
         return true;
-    }
-
-    public void cleanupOffline() {
-        activeThread.entrySet().removeIf(e -> Bukkit.getPlayer(e.getKey()) == null);
     }
 }

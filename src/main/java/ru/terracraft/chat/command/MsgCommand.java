@@ -26,6 +26,8 @@ public class MsgCommand {
                 .withArguments(new EntitySelectorArgument.OnePlayer("target"))
                 .withArguments(new GreedyStringArgument("message"))
                 .executesPlayer((sender, args) -> {
+                    if (!MessageUtil.requireModule(sender,
+                            plugin.getChatConfig().modules().privateMessages())) return;
                     Player target = (Player) args.get("target");
                     String message = (String) args.get("message");
 

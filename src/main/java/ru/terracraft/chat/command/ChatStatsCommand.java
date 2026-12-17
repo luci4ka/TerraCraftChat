@@ -7,6 +7,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.translation.Argument;
 import ru.terracraft.chat.TerraCraftChatPlugin;
 import ru.terracraft.chat.storage.StorageManager;
+import ru.terracraft.chat.util.MessageUtil;
 import ru.terracraft.chat.util.Tasks;
 
 import java.util.List;
@@ -26,6 +27,8 @@ public class ChatStatsCommand {
                         .withPermission("terracraftchat.stats")
                         .withOptionalArguments(new PlayerProfileArgument("target"))
                         .executesPlayer((sender, args) -> {
+                            if (!MessageUtil.requireModule(sender,
+                                    plugin.getChatConfig().modules().history())) return;
                             PlayerProfile profile = firstProfile(args.get("target"));
 
                             UUID targetId;
@@ -43,6 +46,10 @@ public class ChatStatsCommand {
                             Tasks.supply(plugin, "stats", () -> plugin.getStorageManager().getPlayerStats(targetId))
                                     .thenAccept(stats -> Tasks.sync(plugin, () -> {
                                         if (!sender.isOnline()) return;
+                                        if (stats == null) {
+                                            MessageUtil.sendPrefixed(sender, "chat.stats-failed");
+                                            return;
+                                        }
                                         sender.sendMessage(format(targetName, stats));
                                     }));
                         })

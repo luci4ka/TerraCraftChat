@@ -36,6 +36,7 @@ public class PlayerDataListener implements Listener {
         plugin.getIgnoreManager().load(player);
         plugin.getChannelManager().preload(player);
         plugin.getReplyManager().load(player);
+        plugin.getSocialSpyManager().load(player);
         plugin.getSkinHeadCache().refresh(player);
 
         var placeholders = plugin.getChatPlaceholders();
@@ -50,12 +51,13 @@ public class PlayerDataListener implements Listener {
 
         nickManager.unload(player);
         plugin.getIgnoreManager().unload(player);
-        plugin.getReplyManager().clear(player);
+        plugin.getReplyManager().unload(player);
+        plugin.getLocalAnswerManager().unload(player);
         plugin.getChatModerator().clear(player.getUniqueId());
         plugin.getThreadManager().clearActive(player);
         plugin.getSkinHeadCache().remove(player);
         plugin.getHeadDisplayManager().remove(player);
-        plugin.getSocialSpyManager().disable(player);
+        plugin.getSocialSpyManager().unload(player);
         plugin.getChannelManager().clearActive(player);
         plugin.getGroupManager().clearActive(player);
 
